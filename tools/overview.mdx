@@ -1,0 +1,68 @@
+---
+title: "Decompilation toolchain overview for SOTN Decomp"
+description: "A guide to the three-tool decompilation pipeline used in SOTN Decomp: splat, mips2c, and asm-differ, and how they fit together in the workflow."
+---
+
+Every function decompiled in this project passes through a three-stage toolchain. First, **splat** splits the original game binaries into disassembled assembly files and extracted data segments. Next, **mips2c** (also called m2c) translates the raw MIPS assembly into a first-pass C function that you can refine. Finally, **asm-differ** compares your recompiled output against the original binary to verify a byte-for-byte match. Working through this loop — split, translate, verify — is the core decompilation workflow.
+
+## How the tools work together
+
+```
+Original binary (DRA.BIN, ST/*.BIN, ...)
+        │
+        ▼
+   splat split          → asm/<version>/.../nonmatchings/<func>.s
+        │                  assets/<overlay>/...
+        ▼
+   mips2c (m2c)         → initial C translation of <func>.s
+        │
+        ▼
+   (manual refinement)  → src/<overlay>/<func>.c
+        │
+        ▼
+   make build           → build/<version>/<overlay>.BIN
+        │
+        ▼
+   asm-differ (diff.py) → side-by-side assembly comparison
+```
+
+<Steps>
+  <Step title="Split the binary with splat">
+    Run splat against a YAML config file in `config/` to produce disassembled `.s` files under `asm/<version>/` and extracted asset blobs under `assets/`. This gives you the raw assembly for every undecompiled function.
+  </Step>
+  <Step title="Translate assembly to C with mips2c">
+    Feed a function's `.s` file to mips2c via `tools/m2ctx.py` (for context) and `tools/m2c/m2c.py` (for translation). The output is a rough C function that compiles but usually needs structural cleanup before it will match.
+  </Step>
+  <Step title="Verify with asm-differ">
+    After placing the cleaned-up C code in `src/`, rebuild and run `tools/asm-differ/diff.py` against the function name. The diff shows you exactly which instructions still diverge from the original so you can iterate until the output is green.
+  </Step>
+</Steps>
+
+## Core tools
+
+<CardGroup cols={3}>
+  <Card title="splat" icon="scissors" href="/tools/splat">
+    Splits PSX binaries into per-segment assembly and data files, driven by YAML config files in `config/`.
+  </Card>
+  <Card title="mips2c" icon="microchip" href="/tools/mips2c">
+    Converts raw MIPS assembly into a C starting point, significantly faster than manual reconstruction.
+  </Card>
+  <Card title="asm-differ" icon="code-compare" href="/tools/asm-differ">
+    Displays a color-coded side-by-side diff between the original binary and your compiled output.
+  </Card>
+</CardGroup>
+
+## Supporting tools
+
+Beyond the three-stage core, the project relies on several additional tools:
+
+| Tool | Purpose |
+|------|---------|
+| **maspsx** | Replaces the original PSX SDK assembler so that hand-written assembly macros assemble identically to the original build |
+| **decomp-permuter** | Randomly mutates C code to find compiler-accepted variants that produce a matching binary |
+| **decomp.me** | Browser-based collaborative scratch pad for sharing and iterating on in-progress functions |
+| **frogress** | Tracks and stores per-overlay decompilation progress, feeding the progress badges in the README |
+
+<Note>
+  All Python-based tools (splat, mips2c, asm-differ, maspsx) are pinned to specific versions in `tools/requirements-python.txt` and installed into the project virtual environment. Run `make python-dependencies` to install or update them.
+</Note>

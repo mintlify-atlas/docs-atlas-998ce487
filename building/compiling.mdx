@@ -1,0 +1,139 @@
+---
+title: "Compile SOTN Decomp and verify byte-for-byte output"
+description: "Run make to compile all game overlays, inspect the build/ output directory, and use shasum to confirm a byte-for-byte match with the original binaries."
+keywords: ["compile", "build", "make", "shasum", "matching", "byte-for-byte", "ninja", "overlays"]
+---
+
+Once your environment is set up and game assets have been extracted, you can compile the project with a single `make` invocation. The build system is driven by GNU Make, which delegates the heavy lifting to Ninja for parallel compilation. A successful build produces binary files in `build/<VERSION>/` that should match the original game files byte-for-byte — this property is called a *matching* build.
+
+## Run the build
+
+To build the default version (`us`):
+
+```bash
+make
+```
+
+To build a specific version, pass the `VERSION` variable:
+
+```bash
+make VERSION=us
+make VERSION=hd
+make VERSION=pspeu
+make VERSION=saturn
+```
+
+<Note>
+  `VERSION` defaults to `us` when not set. You can also export it as a shell environment variable to avoid repeating it on every command:
+
+  ```bash
+  export VERSION=pspeu
+  make
+  ```
+</Note>
+
+## Perform a full clean build
+
+If you want to rebuild everything from scratch — for example, after a large rebase or when troubleshooting a mismatch — clean the build artifacts first:
+
+<Steps>
+  <Step title="Clean build artifacts for the current version">
+    ```bash
+    make clean
+    ```
+
+    This removes the `assets/`, `asm/<VERSION>/`, `build/<VERSION>/`, and related generated directories for the selected version.
+  </Step>
+  <Step title="Clean all versions">
+    To remove build output for every supported version at once:
+
+    ```bash
+    make clean_all
+    ```
+  </Step>
+  <Step title="Re-extract assets">
+    ```bash
+    make extract VERSION=us
+    ```
+  </Step>
+  <Step title="Compile">
+    ```bash
+    make VERSION=us
+    ```
+  </Step>
+</Steps>
+
+## Build output structure
+
+All compiled files land under `build/<VERSION>/`:
+
+```
+build/
+└── us/
+    ├── main.exe            # Compiled main executable (SLUS_000.67)
+    ├── DRA.BIN             # Game engine overlay
+    ├── RIC.BIN             # Richter overlay
+    ├── WEAPON0.BIN
+    ├── WEAPON1.BIN
+    ├── ARE.BIN             # Colosseum
+    ├── CAT.BIN             # Catacombs
+    ├── NZ0.BIN             # Alchemy Laboratory
+    ├── ...                 # All other stage and boss overlays
+    ├── TT_000.BIN          # Bat Familiar
+    ├── TT_001.BIN          # Ghost Familiar
+    ├── src/
+    │   └── **/*.o          # Compiled object files
+    └── reports/            # Optional: duplicates and function reports
+```
+
+Each `.BIN` file corresponds directly to an overlay that is loaded by the game at runtime.
+
+## Verify a matching build
+
+A *matching* decompilation means the compiled output is bit-for-bit identical to the original game files. Verify this with the SHA checksums provided in `config/check.<VERSION>.sha`:
+
+```bash
+shasum --check config/check.us.sha
+```
+
+A fully matching build prints `OK` for every file:
+
+```
+build/us/main.exe: OK
+build/us/DRA.BIN: OK
+build/us/RIC.BIN: OK
+build/us/ARE.BIN: OK
+...
+```
+
+<Tip>
+  The `expected` target saves a copy of the current build output to `expected/build/<VERSION>/`, which `asm-differ` uses as a reference when you are actively decompiling a function:
+
+  ```bash
+  make expected
+  ```
+</Tip>
+
+## What "matching" means
+
+Not all overlays are fully decompiled yet. Any function that has not yet been converted from assembly to C is represented by raw MIPS assembly stubs (`.s` files in `asm/<VERSION>/`). The assembler and linker still reproduce the correct bytes for those functions, so the build matches even for partially-decompiled overlays.
+
+When you decompile a function and replace the assembly stub with C code, the compiled output must still hash identically to the original. Use `asm-differ` to compare the generated assembly against the original before committing. See [Achieving a matching build](/decompiling/matching) for the workflow.
+
+<Warning>
+  If `shasum --check` reports a `FAILED` result for any file, your build does not match the original. This usually indicates a toolchain version mismatch, incomplete extraction, or a bug in recently-decompiled code. Check the project Discord or open a GitHub issue if you cannot isolate the cause.
+</Warning>
+
+## Key Makefile targets reference
+
+| Target | Description |
+|--------|-------------|
+| `make` | Build the default version (`us`) |
+| `make VERSION=<ver>` | Build a specific version |
+| `make clean` | Remove build artifacts for the current version |
+| `make clean_all` | Remove build artifacts for all versions |
+| `make extract` | Extract assets from the disc image |
+| `make expected` | Save current build output as the reference for asm-differ |
+| `make force_extract` | Re-extract all assembly regardless of decompilation status |
+| `make update-dependencies` | Fetch/update all submodule tools |
+| `make help` | Print a summary of all available targets |

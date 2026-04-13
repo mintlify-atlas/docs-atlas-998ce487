@@ -1,0 +1,165 @@
+---
+title: "Decompilation workflow: from assembly stubs to C code"
+description: "A step-by-step guide to turning a MIPS assembly stub into matched, reviewed C code using mips2c, asm-differ, and the project toolchain."
+keywords: ["mips2c", "asm-differ", "splat", "workflow", "decompilation", "matching", "pull request"]
+---
+
+Every function in the project begins life as a raw MIPS assembly stub produced by [splat](https://github.com/ethteck/splat). Your job is to replace that stub with a C implementation that, when compiled, produces an identical byte sequence. This page walks through the complete process from identifying a function to opening a pull request.
+
+<Steps>
+  <Step title="Find an undecompiled function">
+    Undecompiled functions live in the `asm/` directory tree as `.s` files, and their C counterparts in `src/` will contain an `INCLUDE_ASM` macro referencing the stub. For example, a function in `DRA.BIN` that has not yet been decompiled looks like this in the C file:
+
+    ```c
+    INCLUDE_ASM("asm/us/dra/nonmatchings", func_800E414C);
+    ```
+
+    A good first function to decompile is a short one. Look for stubs with only a few dozen instructions — use the [good first issues](https://github.com/Xeeynamo/sotn-decomp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) list or browse the `asm/` directory manually.
+
+    <Tip>
+      An alternative entry point is renaming placeholder symbols. Functions and
+      data with names like `func_800E414C` or `D_800A245C` only need their purpose
+      identified — no C coding required.
+    </Tip>
+  </Step>
+
+  <Step title="Run mips2c for an initial translation">
+    [mips2c](https://github.com/matt-kempster/m2c) (also known as `m2c`) produces a mechanical C translation of a MIPS assembly function. Paste the assembly into [decomp.me](https://decomp.me/) or run `m2c` locally against the stub file.
+
+    Given this (abbreviated) assembly for a room-transition handler:
+
+    ```asm
+    glabel func_800E414C
+    /* 0x800E414C */ lw    $t0, 0x2($a0)
+    /* 0x800E4150 */ beqz  $t0, .L800E41B8
+    /* 0x800E4154 */ nop
+    /* 0x800E4158 */ jal   func_8010DFF0
+    ```
+
+    mips2c might produce something like:
+
+    ```c
+    void func_800E414C(void) {
+        s32 temp_t0;
+
+        temp_t0 = D_8003C708.unk2;
+        if (temp_t0 == 0) {
+            goto block_end;
+        }
+        func_8010DFF0(1, 1);
+        // ...
+    }
+    ```
+
+    This output is a starting point, not a finished product. It will often use generic variable names (`temp_t0`, `phi_v0`), `goto` statements, and missing type information.
+  </Step>
+
+  <Step title="Refine the C code">
+    Work through the mips2c output and replace placeholder constructs with idiomatic C that matches the project's [style guide](/reference/style-guide):
+
+    - Replace `goto` with `switch`/`case`, `if`/`else`, or loop constructs.
+    - Apply proper types from `types.h` — use `s32`, `u16`, `u8` rather than `int`, `unsigned short`, etc.
+    - Name local variables using `camelCase`, and global variables using `g_PascalCase`.
+    - Replace `D_XXXXXXXX` data references with named symbols once you know what they represent.
+
+    The refined version of the same function:
+
+    ```c
+    void func_800E414C(void) {
+        RoomTeleport* tele;
+
+        if (!(D_8003C708.flags & FLAG_UNK_40)) {
+            return;
+        }
+
+        func_8010DFF0(1, 1);
+        if (D_8003C708.unk2 &&
+            !(PLAYER.posX.i.hi >= 8 && PLAYER.posX.i.hi <= 248)) {
+            return;
+        }
+
+        switch (D_8003C708.unk2) {
+        case 0:
+            func_800EA538(1);
+            tele = &D_800A245C[D_8003C708.zPriority];
+            D_8003C710 = tele->stageId;
+            // ...
+            D_8003C708.unk2++;
+            return;
+        }
+    }
+    ```
+
+    It is acceptable — and common — to leave placeholder names (`func_XXXXXXXX`, `D_XXXXXXXX`) in place when the purpose of a referenced symbol is not yet understood. Do not guess at names; an accurate placeholder is better than a wrong name.
+  </Step>
+
+  <Step title="Verify with asm-differ">
+    [asm-differ](https://github.com/simonlindholm/asm-differ) compares the assembly output of your compiled C against the original binary. From the project root, run:
+
+    ```bash
+    python3 tools/asm-differ/diff.py -mwo --overlay dra func_800E414C
+    ```
+
+    The tool displays a side-by-side diff. Lines marked in green are present in the original but not in your output; lines in red are in your output but not in the original. A fully matching function shows no colored lines.
+
+    ```
+    func_800E414C:
+      lw      t0, 0x2(a0)      lw      t0, 0x2(a0)
+      beqz    t0, .L800E41B8   beqz    t0, .L800E41B8
+      nop                      nop
+    ```
+
+    Common causes of non-matching output include wrong types, missing `volatile` qualifiers, or operations in a different order. See [Achieving a matching build](/decompiling/matching) for a full breakdown of what can go wrong.
+
+    <Note>
+      The `--overlay` flag tells asm-differ which binary to compare against. Pass
+      the overlay's short name (e.g., `dra`, `no0`, `nz0`). The `diff_settings.py`
+      file in the project root controls the paths and architecture used.
+    </Note>
+  </Step>
+
+  <Step title="Submit a pull request">
+    Once asm-differ shows no differences, open a pull request against the upstream repository's default branch. The PR should:
+
+    - Replace the `INCLUDE_ASM` macro with the new C function.
+    - Include only functions you have matched — do not bundle unrelated changes.
+    - Leave `func_XXXXXXXX` names for any referenced functions that are not yet named.
+    - Add `// !FAKE:` comments above any code patterns that match but are known not to reflect the original intent.
+
+    All pull requests require at least one reviewer to confirm the match before merging.
+  </Step>
+</Steps>
+
+## Placeholder naming
+
+Until a symbol's purpose is understood, the project uses a set of standard placeholder prefixes. These are not permanent names — renaming them is a valid and encouraged contribution.
+
+| Prefix | Meaning | Example |
+|---|---|---|
+| `func_XXXXXXXX` | Unknown function at address `XXXXXXXX` | `func_800E414C` |
+| `D_XXXXXXXX` | Unknown data at address `XXXXXXXX` | `D_800A245C` |
+| `Unk` | Unknown type or struct field | `UnkStruct`, `unk4` |
+
+You can find open renaming tasks via the [good first issues](https://github.com/Xeeynamo/sotn-decomp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) label or by searching the source for `func_` occurrences.
+
+## Fakes
+
+A **fake** is a piece of C code that compiles to a matching binary but does not represent the original source logic. Fakes arise when the compiler's optimization behavior happens to produce identical output for two different C constructs.
+
+When you suspect a fake — or when a tool like [decomp-permuter](https://github.com/simonlindholm/decomp-permuter) generates one — leave a comment so future contributors know:
+
+```c
+switch (i) {
+default:
+case 0:
+    // !FAKE, permuter found it. Whatever I guess. Matches on all versions.
+    if (!i) {
+    }
+case 1:
+case 2:
+    DoSomething();
+    break;
+}
+```
+
+Using a fake is acceptable when no cleaner equivalent is known, but it must be marked so the project can improve it later.

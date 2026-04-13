@@ -1,0 +1,123 @@
+---
+title: "Game versions supported by SOTN Decomp build system"
+description: "Overview of the four supported Symphony of the Night versions — us, hd, pspeu, and saturn — with disc serials, build status, and VERSION= examples."
+keywords: ["versions", "us", "hd", "pspeu", "saturn", "SLUS-00067", "Dracula X Chronicles", "build targets", "VERSION"]
+---
+
+SOTN Decomp targets four distinct releases of Castlevania: Symphony of the Night across three hardware platforms. Each version is a separate build target controlled by the `VERSION` Makefile variable. The `us` version is the primary reference — it is the most complete and is used as the baseline for cross-version comparison.
+
+## Supported versions
+
+| Version | Platform | Serial / ID | Source | Status |
+|---------|----------|-------------|--------|--------|
+| `us` | PlayStation 1 | SLUS-00067 | Retail US disc | Reference build — most complete |
+| `hd` | PlayStation 1 | — | Bundled in *Dracula X Chronicles* (PSP) data | Unreleased JP build; partially supported |
+| `pspeu` | PlayStation Portable | — | *Castlevania: Dracula X Chronicles* (EU) | PSP port; actively supported |
+| `saturn` | Sega Saturn | — | Retail Saturn disc | Separate port; supported via dedicated Makefile |
+
+## The VERSION variable
+
+Every `make` command accepts a `VERSION` variable. When omitted, it defaults to `us`.
+
+```bash
+# Build the US PS1 version (default)
+make VERSION=us
+
+# Build the unreleased HD (JP) PS1 build
+make VERSION=hd
+
+# Build the European PSP version
+make VERSION=pspeu
+
+# Build the Sega Saturn version
+make VERSION=saturn
+```
+
+You can also export `VERSION` to your shell so you do not have to repeat it:
+
+```bash
+export VERSION=pspeu
+make extract
+make
+shasum --check config/check.pspeu.sha
+```
+
+The variable affects which disc image is read from `disks/`, which asset YAML is used (`config/assets.<VERSION>.yaml`), which splat configs apply, and where build output is written (`build/<VERSION>/`).
+
+## Version details
+
+### us — US PlayStation 1 release
+
+The US release (serial **SLUS-00067**) is the project's reference build. It has the most decompiled functions, the most complete asset definitions, and the most splat config files. All new contributors are encouraged to start here.
+
+- Disc format: CUE+BIN (`disks/sotn.us.bin` + `disks/sotn.us.cue`)
+- Checksums: `config/check.us.sha`
+- Asset config: `config/assets.us.yaml`
+
+```bash
+make extract VERSION=us
+make VERSION=us
+shasum --check config/check.us.sha
+```
+
+### hd — unreleased JP build
+
+This version of the game was found embedded in the data of *Castlevania: Dracula X Chronicles* for PSP. It is a PS1-format binary that was never commercially released as a standalone product. It shares many files with the `pspeu` version — both are extracted from the same PSP ISO.
+
+- Disc format: PSP ISO (`disks/sotn.pspeu.iso`) — same file as `pspeu`
+- Checksums: `config/check.hd.sha`
+- Asset config: `config/assets.hd.yaml`
+
+```bash
+make extract VERSION=hd
+make VERSION=hd
+shasum --check config/check.hd.sha
+```
+
+<Note>
+  Place the PSP ISO at `disks/sotn.pspeu.iso`. The Makefile uses `7z` to extract its contents for both the `hd` and `pspeu` targets.
+</Note>
+
+### pspeu — European PSP release
+
+The European PSP build is the port of Symphony of the Night included in *Castlevania: Dracula X Chronicles*. It runs on the PSP hardware and has a different binary layout from the PS1 versions, though it shares significant code. The `pspeu` splat configs and symbol files are extensive.
+
+- Disc format: PSP ISO (`disks/sotn.pspeu.iso`)
+- Checksums: `config/check.pspeu.sha`
+- Asset config: `config/assets.pspeu.yaml`
+
+```bash
+make extract VERSION=pspeu
+make VERSION=pspeu
+shasum --check config/check.pspeu.sha
+```
+
+### saturn — Sega Saturn port
+
+The Saturn version was developed by an external team and is architecturally distinct from the PS1 builds. It uses SH-2 assembly rather than MIPS and requires `binutils-sh-elf`. The Saturn build has its own dedicated Makefile (`Makefile.saturn.mk`) that is included automatically when `VERSION=saturn`.
+
+- Disc format: CUE+BIN (`disks/sotn.saturn.bin` + `disks/sotn.saturn.cue`)
+- Checksums: `config/check.saturn.sha`
+- Extraction: uses `bchunk` to convert BIN/CUE to ISO, then `7z` to unpack
+
+```bash
+make extract VERSION=saturn
+make VERSION=saturn
+shasum --check config/check.saturn.sha
+```
+
+<Warning>
+  The Saturn port uses a completely different CPU architecture (Hitachi SH-2) and assembler toolchain. Do not mix Saturn source files or symbols with the PS1 versions.
+</Warning>
+
+## Version-specific configuration files
+
+Each version has its own set of configuration files under `config/`:
+
+| File pattern | Purpose |
+|---|---|
+| `config/assets.<VERSION>.yaml` | Defines which files to extract from the disc and how to split assets |
+| `config/check.<VERSION>.sha` | SHA-1 checksums for verifying a matching build |
+| `config/dirt.<VERSION>.json` | Tracks "dirty" bytes that differ from the original for non-matching sections |
+| `config/splat.<VERSION>.*.yaml` | Per-overlay splat configuration files for disassembly splitting |
+| `config/symbols.<VERSION>.*.txt` | Symbol address files used during linking |

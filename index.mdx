@@ -1,97 +1,53 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "SOTN Decomp: Castlevania SotN decompilation project"
+description: "Community decompilation of Castlevania: Symphony of the Night for PS1, PSP, and Saturn — matching the original binaries byte-for-byte in C."
 ---
 
-## Setting up
+Welcome to the SOTN Decomp documentation — a community effort to recreate the original C source code for Castlevania: Symphony of the Night from existing game binaries. The project targets multiple versions of the game and produces output that compiles byte-for-byte identically to the original.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Introduction" icon="book-open" href="/introduction">
+    Learn what the project is, which game versions are supported, and how decompilation progress is tracked.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Set up your environment, extract game assets, and make your first build in minutes.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Contributing" icon="code-pull-request" href="/contributing">
+    Find good first issues, learn the contribution workflow, and submit your first pull request.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Decompiling" icon="microchip" href="/decompiling/overview">
+    Understand the decompilation process — from assembly analysis to matching C code.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Explore the documentation
 
-Everything you need to create world-class documentation.
+<CardGroup cols={2}>
+  <Card title="Building the project" icon="hammer" href="/building/setup">
+    Install dependencies, set up the toolchain, and build any supported game version.
+  </Card>
+  <Card title="Code reference" icon="code" href="/reference/entity-system">
+    Understand the Entity system, Overlay interface, and core game engine structures.
+  </Card>
+  <Card title="Tools" icon="wrench" href="/tools/overview">
+    Learn how splat, mips2c, and asm-differ work together in the decompilation workflow.
+  </Card>
+  <Card title="Naming conventions" icon="tag" href="/decompiling/naming-conventions">
+    Follow the project's naming and style rules so your contributions match the existing code.
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Supported game versions
 
-## Need inspiration?
+The project targets four versions of Symphony of the Night:
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+| Version | Serial | Description |
+|---------|--------|-------------|
+| `us` | SLUS-00067 | US release — the reference build |
+| `hd` | — | Unreleased JP build found in Dracula X Chronicles |
+| `pspeu` | — | European PSP build from Dracula X Chronicles |
+| `saturn` | — | Sega Saturn port |
+
+<Note>
+  A legally-owned copy of the game is required to extract the assets needed to build. The repository contains no game assets or copyrighted data.
+</Note>

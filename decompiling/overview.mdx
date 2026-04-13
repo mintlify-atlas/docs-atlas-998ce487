@@ -1,0 +1,69 @@
+---
+title: "How the SOTN Decomp matching decompilation process works"
+description: "Learn what matching decompilation means, how the project is structured across overlays and stages, and how to track overall progress."
+keywords: ["matching decompilation", "overlays", "frogress", "progress tracking", "mips", "binary coverage"]
+---
+
+The SOTN Decomp project reconstructs the original C source code for Castlevania: Symphony of the Night by working backwards from the game's compiled PS1 binaries. The end goal is a **matching decompilation**: every file in the project compiles byte-for-byte to the same binary as the retail game. No approximations, no functional equivalents — the output must be identical at the binary level.
+
+## What matching decompilation means
+
+When a function is "matched," compiling it with the original toolchain (a GCC 2.x-era MIPS compiler) produces output that is identical to the corresponding bytes in the original `DRA.BIN`, `ST/NO0/NO0.BIN`, or whichever overlay is being decompiled. A single wrong variable name, missed cast, or reordered expression can cause the compiler to emit different instructions, breaking the match.
+
+This strict requirement exists because it's the only objective way to know the decompiled code is correct. Code that merely behaves the same at runtime may hide subtle differences in memory layout, timing, or side effects that only manifest in specific circumstances.
+
+<Note>
+  "Matching" refers to the compiled machine code, not the source text. Two
+  contributors can write functions with different variable names and both still
+  produce a matching binary.
+</Note>
+
+## The process at a glance
+
+The decompilation pipeline moves from binary to assembly and then from assembly to C:
+
+1. **Extraction** — The game disc is extracted and the binary files (`.BIN`) are split by [splat](https://github.com/ethteck/splat) into per-function assembly stubs and data segments.
+2. **Translation** — [mips2c](https://github.com/matt-kempster/m2c) provides an initial mechanical C translation of each assembly function.
+3. **Refinement** — Contributors manually clean up the generated C, applying proper types, naming conventions, and structure until the output matches.
+4. **Verification** — [asm-differ](https://github.com/simonlindholm/asm-differ) compares the compiled output against the original binary instruction-by-instruction.
+5. **Submission** — Once the function matches, a pull request is opened and reviewed.
+
+## Overlays and stages
+
+SOTN loads most of its code dynamically. The game is divided into **overlays** — discrete binary files that are loaded into a fixed memory region on demand. Each castle location is a separate overlay called a **stage**, identified by a short code that maps directly to the disc path under `ST/`.
+
+| Stage code | Location | Binary path |
+|---|---|---|
+| `DRA` | Game engine (always loaded) | `DRA.BIN` |
+| `NO0` | Marble Gallery | `ST/NO0/NO0.BIN` |
+| `NZ0` | Alchemy Laboratory | `ST/NZ0/NZ0.BIN` |
+| `NZ1` | Clock Tower | `ST/NZ1/NZ1.BIN` |
+| `CAT` | Catacombs | `ST/CAT/CAT.BIN` |
+| `LIB` | Long Library | `ST/LIB/LIB.BIN` |
+
+Boss encounters are separate overlays under `BOSS/`, and familiars live under `SERVANT/`. Every overlay is decompiled independently because each one is compiled separately and loaded into a fixed virtual address.
+
+## Progress tracking
+
+Progress is tracked by two metrics, visible in the README progress table:
+
+- **Code coverage** — what percentage of bytes in the binary have been converted from assembly stubs to compiled C code.
+- **Decomp functions** — how many individual functions have been successfully matched.
+
+Both metrics are served by [frogress](https://github.com/decompals/frogress) and displayed as live badge shields in the README. You can also browse the current state of every overlay on the [progress dashboard](https://sotn.xee.dev/).
+
+An overlay that still shows 0% code coverage has not yet been started; all its functions exist only as raw assembly stubs that are assembled directly rather than compiled from C.
+
+## Where to go next
+
+<CardGroup cols={3}>
+  <Card title="Workflow" icon="arrow-right-arrow-left" href="/decompiling/workflow">
+    Step-by-step guide from assembly stub to a matched C function.
+  </Card>
+  <Card title="Matching" icon="check" href="/decompiling/matching">
+    How to verify your output is byte-for-byte identical to the original binary.
+  </Card>
+  <Card title="Naming conventions" icon="tag" href="/decompiling/naming-conventions">
+    Rules for naming functions, variables, types, and files.
+  </Card>
+</CardGroup>

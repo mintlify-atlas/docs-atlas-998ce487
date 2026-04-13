@@ -1,0 +1,126 @@
+---
+title: "Extract Symphony of the Night game assets from disc"
+description: "Place a legal disc image in the disks/ directory, then run make extract to unpack game files into the assets/ tree needed for compilation."
+keywords: ["extract", "assets", "disc image", "cue", "iso", "disks", "make extract"]
+---
+
+The SOTN Decomp repository contains no copyrighted game data. Before you can compile, you must supply your own legally-owned copy of the game and extract the required files from it. The extraction step unpacks binary assets from the disc image into the `assets/` directory and disassembles code into `asm/`.
+
+<Warning>
+  You must own a legitimate copy of the game. Downloading ROM or ISO files from the internet is illegal and is not supported by this project.
+</Warning>
+
+## Place your disc image
+
+The Makefile looks for disc images in the `disks/` directory at the root of the repository. The expected filename format is `sotn.<VERSION>.<ext>`.
+
+| Version | Required files | Notes |
+|---------|----------------|-------|
+| `us` | `disks/sotn.us.bin` and `disks/sotn.us.cue` | Standard PS1 disc dump (CUE+BIN) |
+| `hd` | `disks/sotn.pspeu.iso` | Same ISO used for both `hd` and `pspeu` |
+| `pspeu` | `disks/sotn.pspeu.iso` | European PSP UMD image |
+| `saturn` | `disks/sotn.saturn.bin` and `disks/sotn.saturn.cue` | Sega Saturn disc dump |
+
+Create the directory and copy your disc image in:
+
+```bash
+mkdir -p disks
+cp /path/to/your/sotn.us.bin disks/sotn.us.bin
+cp /path/to/your/sotn.us.cue disks/sotn.us.cue
+```
+
+<Tip>
+  If you have a physical disc, you can dump it directly using the `dump_disk` Makefile target, which uses `cdrdao` and `toc2cue`:
+
+  ```bash
+  make dump_disk VERSION=us
+  ```
+</Tip>
+
+## Extract the disc contents
+
+Run `make extract` to unpack the disc image and split all game files:
+
+```bash
+make extract
+# or, to target a specific version explicitly:
+make extract VERSION=us
+```
+
+For `pspeu` or `hd`, the same command applies — the Makefile selects the correct extraction method automatically:
+
+```bash
+make extract VERSION=pspeu
+make extract VERSION=hd
+```
+
+The `saturn` version uses `bchunk` plus `7z` to convert and extract:
+
+```bash
+make extract VERSION=saturn
+```
+
+<Note>
+  The extract step calls `./sotn.sh extract-assets config/assets.<VERSION>.yaml` internally, which reads the per-version asset YAML under `config/` to know exactly which files to extract from which offsets.
+</Note>
+
+## What gets extracted
+
+After a successful extraction for the `us` version, your working tree will contain a populated `disks/us/` directory with the raw game files and an `assets/` directory with processed asset data. The high-level structure is:
+
+```
+disks/
+└── us/
+    ├── SLUS_000.67         # Main executable
+    ├── DRA.BIN             # Game engine overlay
+    ├── BIN/
+    │   ├── RIC.BIN         # Richter playable character
+    │   ├── WEAPON0.BIN
+    │   └── WEAPON1.BIN
+    ├── ST/
+    │   ├── ARE/ARE.BIN     # Colosseum stage
+    │   ├── CAT/CAT.BIN     # Catacombs stage
+    │   ├── NZ0/NZ0.BIN     # Alchemy Laboratory stage
+    │   └── ...             # All other stage overlays
+    ├── BOSS/
+    │   ├── BO0/BO0.BIN     # Olrox boss
+    │   └── ...
+    └── SERVANT/
+        ├── TT_000.BIN      # Bat Familiar
+        └── ...
+
+assets/
+├── main/                   # Assets extracted from SLUS_000.67
+├── dra/                    # Assets from DRA.BIN
+├── ric/                    # Assets from RIC.BIN
+└── st/
+    ├── are/                # Stage-specific assets
+    ├── cat/
+    └── ...
+
+asm/
+└── us/                     # Disassembled MIPS assembly, split by splat
+```
+
+## Verify the extraction
+
+You can confirm that the extracted files match the originals using the SHA checksums shipped with the repository. After a successful build (not just extraction), run:
+
+```bash
+shasum --check config/check.us.sha
+```
+
+This checks every compiled output against the known-good hashes, for example:
+
+```
+54828d4e44ea9575f2a0917ff63def42a304abff  build/us/main.exe
+2eac5f7162e77416166c2511c787995488f01c37  build/us/DRA.BIN
+d076912661e67a38afae0a1b5044ab5f10bcfb39  build/us/RIC.BIN
+...
+```
+
+All files should report `OK`. Any mismatch means the extraction or build produced incorrect output.
+
+## Next steps
+
+With assets extracted, you are ready to compile. See [Compile SOTN Decomp and verify the build](/building/compiling).

@@ -1,0 +1,143 @@
+---
+title: "SOTN Decomp: matching decompilation of Castlevania SotN"
+description: "A work-in-progress matching decompilation of Castlevania: SotN for PS1, PSP, and Saturn — rebuilding the original C source from existing binaries."
+keywords: ["castlevania", "symphony of the night", "decompilation", "sotn", "ps1", "psp", "saturn", "matching decompilation"]
+---
+
+SOTN Decomp is a community-driven effort to recreate the original C source code of Castlevania: Symphony of the Night from the game's existing binaries. Using static and dynamic analysis, contributors reverse-engineer each function until the compiled output is byte-for-byte identical to the original binary — a process known as a matching decompilation.
+
+## What matching decompilation means
+
+A matching decompilation goes beyond simply understanding what code does. The goal is to produce C source that, when compiled with the same toolchain settings, produces a binary that is identical to the original game binary down to the last byte. This requires recovering not just logic but the exact structure, ordering, and compiler-visible behavior of the original source.
+
+Every function that reaches "matched" status means that code can be modified, studied, and ported with high confidence that it represents what the original developers wrote.
+
+<Note>
+  The repository contains no game assets or copyrighted data. You need a legally-owned copy of the game to extract the assets required to build.
+</Note>
+
+## Supported versions
+
+The project supports four versions of Symphony of the Night. The `us` build is the primary reference target; the others share significant code but have version-specific differences.
+
+| Version | Serial | Platform | Description |
+|---------|--------|----------|-------------|
+| `us` | SLUS-00067 | PS1 | US release — the reference build |
+| `hd` | — | PS1 | Unreleased Japanese build found in Dracula X Chronicles |
+| `pspeu` | — | PSP | European build from Castlevania: Dracula X Chronicles |
+| `saturn` | — | Sega Saturn | Port created by an external development team |
+
+## Binary coverage
+
+The project tracks decompilation progress for every overlay in the game — including stage binaries, boss overlays, and servant (familiar) overlays. Code coverage measures how many bytes of code have been converted from assembly into C, while decomp functions counts how many individual functions have been fully matched.
+
+**Core binaries**
+
+| File | Description |
+|------|-------------|
+| `SLUS_000.67` | Shared libraries (main executable) |
+| `DRA.BIN` | Game engine |
+| `BIN/RIC.BIN` | Playable Richter |
+| `BIN/WEAPON0.BIN` | Equippables |
+| `BIN/WEAPON1.BIN` | Equippables (set 1) |
+
+**Stage overlays (ST/)**
+
+| File | Stage |
+|------|-------|
+| `ARE.BIN` | Colosseum |
+| `CAT.BIN` | Catacombs |
+| `CEN.BIN` | Center |
+| `CHI.BIN` | Abandoned Mine |
+| `DAI.BIN` | Royal Chapel |
+| `DRE.BIN` | Nightmare |
+| `LIB.BIN` | Long Library |
+| `MAD.BIN` | Debug Room |
+| `NO0.BIN` | Marble Gallery |
+| `NO1.BIN` | Outer Wall |
+| `NO2.BIN` | Olrox's Quarters |
+| `NO3.BIN` | Entrance (first visit) |
+| `NO4.BIN` | Underground Caverns |
+| `NP3.BIN` | Entrance |
+| `NZ0.BIN` | Alchemy Laboratory |
+| `NZ1.BIN` | Clock Tower |
+| `SEL.BIN` | Title screen |
+| `ST0.BIN` | Final Stage: Bloodlines |
+| `TOP.BIN` | Castle Keep |
+| `WRP.BIN` | Warp Room |
+| `RARE.BIN` | Reverse Colosseum |
+| `RCAT.BIN` | Floating Catacombs |
+| `RCEN.BIN` | Reverse Center |
+| `RCHI.BIN` | Cave |
+| `RDAI.BIN` | Anti-Chapel |
+| `RLIB.BIN` | Forbidden Library |
+| `RNO0.BIN` | Black Marble Gallery |
+| `RNO1.BIN` | Reverse Outer Wall |
+| `RNO2.BIN` | Death Wing's Lair |
+| `RNO3.BIN` | Reverse Entrance |
+| `RNO4.BIN` | Reverse Caverns |
+| `RNZ0.BIN` | Necromancy Laboratory |
+| `RNZ1.BIN` | Reverse Clock Tower |
+| `RTOP.BIN` | Reverse Keep |
+| `RWRP.BIN` | Warp Room (reverse) |
+
+**Boss overlays (BOSS/)**
+
+| File | Boss |
+|------|------|
+| `MAR.BIN` | Maria cutscene |
+| `BO0.BIN` | Olrox |
+| `BO1.BIN` | Granfaloon |
+| `BO2.BIN` | Minotaur & Werewolf |
+| `BO3.BIN` | Scylla |
+| `BO4.BIN` | Doppleganger 10 |
+| `BO5.BIN` | Hippogryph |
+| `BO6.BIN` | Richter |
+| `BO7.BIN` | Cerberus |
+| `RBO0.BIN` | Ralph, Grant, & Sypha |
+| `RBO1.BIN` | Beelzebub |
+| `RBO2.BIN` | Death |
+| `RBO3.BIN` | Medusa |
+| `RBO4.BIN` | The Creature |
+| `RBO5.BIN` | Doppleganger 40 |
+| `RBO6.BIN` | Dracula |
+| `RBO7.BIN` | Akmodan II |
+| `RBO8.BIN` | Galamoth |
+
+**Servant overlays (SERVANT/)**
+
+| File | Familiar |
+|------|---------|
+| `TT_000.BIN` | Bat Familiar |
+| `TT_001.BIN` | Ghost Familiar |
+| `TT_002.BIN` | Faerie Familiar |
+| `TT_003.BIN` | Demon Familiar |
+| `TT_004.BIN` | Sword Familiar |
+
+## Useful links
+
+<CardGroup cols={2}>
+  <Card title="Build guide" icon="hammer" href="https://github.com/Xeeynamo/sotn-decomp/wiki/Build">
+    Step-by-step instructions for setting up the toolchain and building the project.
+  </Card>
+  <Card title="Decompilation guide" icon="microchip" href="https://github.com/Xeeynamo/sotn-decomp/wiki/Decompilation">
+    How to decompile functions and match them against the original binary.
+  </Card>
+  <Card title="Progress tracker" icon="chart-line" href="https://sotn.xee.dev/">
+    Live decompilation progress across all overlays and versions.
+  </Card>
+  <Card title="Discord community" icon="discord" href="https://sotn-discord.xee.dev/">
+    Ask questions, share findings, and coordinate with other contributors.
+  </Card>
+</CardGroup>
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install dependencies, place your game disk, and make your first build.
+  </Card>
+  <Card title="Contributing" icon="code-pull-request" href="/contributing">
+    Learn how to find good first issues and submit your first pull request.
+  </Card>
+</CardGroup>

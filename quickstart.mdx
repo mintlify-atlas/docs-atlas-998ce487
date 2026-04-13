@@ -1,80 +1,141 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Get started with SOTN Decomp: build and verify"
+description: "Install the required tools, place your game disk image, extract assets from the game, and build Castlevania: Symphony of the Night from source."
+keywords: ["build", "setup", "extract", "makefile", "sotn", "quickstart", "dependencies"]
 ---
 
-## Get started in three steps
+Building SOTN Decomp requires a copy of the game, a MIPS cross-compiler, and a handful of Python tools. The steps below walk you through setting everything up from scratch and producing a matching build of the US version.
 
-Get your documentation site running locally and make your first customization.
+<Note>
+  You need a legally-owned copy of Castlevania: Symphony of the Night to extract the game assets. The repository does not include any copyrighted data or pre-extracted assets.
+</Note>
 
-### Step 1: Set up your local environment
+## Prerequisites
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+Before you start, confirm you have the following installed:
 
-### Step 2: Deploy your changes
+- **Git** — to clone the repository
+- **Python 3** and **pip** — for the build scripts and tooling
+- **mipsel-linux-gnu binutils** — the MIPS cross-toolchain (`mipsel-linux-gnu-ld`, `mipsel-linux-gnu-objcopy`)
+- **Go** — for the `sotn-assets` tool used during extraction
+- **Node.js** — optional, only needed to run the Mintlify CLI for docs preview
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+On Debian/Ubuntu you can install the compiler toolchain with:
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+```bash
+sudo apt install binutils-mipsel-linux-gnu python3 python3-pip golang-go
+```
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+## Build steps
 
-### Step 3: Go live
+<Steps>
+  <Step title="Clone the repository">
+    Clone the project and initialize its submodules. Several tools (maspsx, asm-differ, m2c, splat) live in `tools/` as submodules.
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    ```bash
+    git clone https://github.com/Xeeynamo/sotn-decomp.git
+    cd sotn-decomp
+    git submodule update --init --recursive
+    ```
+  </Step>
+
+  <Step title="Install Python dependencies">
+    The build system uses a virtual environment. Create it and install all required packages with:
+
+    ```bash
+    make python-dependencies
+    ```
+
+    This creates a `.venv/` directory and installs packages from `tools/requirements-python.txt`, including `splat`, `mips2c`, and related tooling.
+  </Step>
+
+  <Step title="Place your game disk image">
+    Copy your game disk image into the `disks/` directory. The file must be named according to the version you want to build:
+
+    | Version | File name |
+    |---------|-----------|
+    | `us` | `disks/sotn.us.cue` (plus the matching `.bin`) |
+    | `hd` / `pspeu` | `disks/sotn.pspeu.iso` |
+    | `saturn` | `disks/sotn.saturn.cue` (plus the matching `.bin`) |
+
+    For the US version, you need both the `.cue` sheet and the corresponding `.bin` track file in the same directory.
+  </Step>
+
+  <Step title="Extract the disk and assets">
+    First extract the raw files from the disk image, then extract the game assets the build system needs:
+
+    ```bash
+    make extract_disk VERSION=us
+    make extract VERSION=us
+    ```
+
+    `extract_disk` uses the `sotn-disk` tool to unpack the disc image into `disks/us/`. `extract` then processes the game data into the `assets/` and `asm/` directories that the compiler uses.
+
+    <Tip>
+      For PSP-based versions (`hd` and `pspeu`), `extract_disk` uses `7z` to unpack the ISO. Make sure `7-zip` or `p7zip` is installed.
+    </Tip>
+  </Step>
+
+  <Step title="Build">
+    Compile the project for your chosen version:
+
+    ```bash
+    make VERSION=us
+    ```
+
+    The default target (`all`) calls `build_all`. You can also build a specific version explicitly:
+
+    ```bash
+    make build VERSION=us
+    ```
+
+    Build output is written to `build/us/`. The process compiles each overlay (stage, boss, servant) separately and links them against the extracted symbol data.
+  </Step>
+
+  <Step title="Verify the build">
+    After a successful build, compare the generated binaries against the expected output to confirm they match byte-for-byte. Run:
+
+    ```bash
+    make expected VERSION=us
+    ```
+
+    This copies the build artifacts into `expected/build/us/`. On subsequent builds, the system will diff against these files. A fully matching build produces no differences.
+
+    You can also use `shasum` to manually check individual files:
+
+    ```bash
+    shasum build/us/DRA.BIN
+    shasum disks/us/DRA.BIN
+    ```
+
+    Both hashes must be identical for a file to be considered matched.
+  </Step>
+</Steps>
+
+## Docker option
+
+If you want to avoid installing the cross-compiler locally, the project supports building inside a Docker container. Check the [build guide on the project wiki](https://github.com/Xeeynamo/sotn-decomp/wiki/Build) for the current Docker instructions, as the container image and invocation may change between releases.
+
+## Common Makefile targets
+
+| Target | Description |
+|--------|-------------|
+| `make extract_disk VERSION=<v>` | Unpack the disc image for version `<v>` |
+| `make extract VERSION=<v>` | Extract assets and split assembly for version `<v>` |
+| `make build VERSION=<v>` | Compile the project for version `<v>` |
+| `make clean VERSION=<v>` | Remove extracted files and build artifacts for `<v>` |
+| `make expected VERSION=<v>` | Save current build output as the expected reference |
+| `make help` | Print all available targets with descriptions |
+
+The `VERSION` variable defaults to `us` when not set.
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Contributing" icon="code-pull-request" href="/contributing">
+    Learn how to decompile functions, rename placeholders, and open a pull request.
+  </Card>
+  <Card title="Decompilation guide" icon="microchip" href="https://github.com/Xeeynamo/sotn-decomp/wiki/Decompilation">
+    The project wiki explains the full decompilation workflow in detail.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

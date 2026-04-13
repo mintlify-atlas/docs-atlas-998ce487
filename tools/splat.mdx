@@ -1,0 +1,161 @@
+---
+title: "Using splat to split and disassemble SotN binaries"
+description: "How splat uses YAML config files to split SotN's PSX binaries into per-segment assembly files and extracted data blobs ready for decompilation."
+---
+
+splat is the foundation of the SOTN Decomp project. Given a YAML configuration file that describes a binary's segments, it reads the original game binary, disassembles every code segment into MIPS assembly, and writes each data segment out as a raw or annotated asset file. The generated files in `asm/` and `assets/` are what the rest of the build system compiles back into a matching binary.
+
+## Configuration files
+
+Every game binary has a corresponding YAML config file in the `config/` directory. The naming convention is:
+
+```
+config/splat.<version>.<overlay>.yaml
+```
+
+For example:
+- `config/splat.us.dra.yaml` — game engine (`DRA.BIN`) for the US version
+- `config/splat.us.main.yaml` — main executable (`SLUS_000.67`)
+- `config/splat.us.stlib.yaml` — Long Library stage overlay
+
+Each YAML file contains an `options` block that tells splat where to find inputs and where to write outputs, followed by a `segments` block that maps byte ranges to segment types (`c`, `.data`, `.rodata`, `.bss`, `raw`).
+
+### Example: options block from `splat.us.dra.yaml`
+
+```yaml
+options:
+  platform:     psx
+  basename:     dra
+  base_path:    ..
+  build_path:   build/us
+  target_path:  disks/us/DRA.BIN
+  asm_path:     asm/us/dra
+  asset_path:   assets/dra
+  src_path:     src/dra
+  ld_script_path: build/us/dra.ld
+  compiler:     GCC
+  symbol_addrs_path:
+    - config/symbols.us.txt
+    - config/symbols.us.dra.txt
+  find_file_boundaries: yes
+  use_legacy_include_asm: no
+  disassemble_all: true
+  global_vram_start: 0x80010000
+  section_order:
+    - ".data"
+    - ".rodata"
+    - ".text"
+    - ".bss"
+    - ".sbss"
+```
+
+Key fields:
+
+| Field | Description |
+|-------|-------------|
+| `target_path` | The original game binary extracted from the disc image |
+| `asm_path` | Where splat writes disassembled `.s` files |
+| `asset_path` | Where splat writes extracted data blobs |
+| `src_path` | Where handwritten or decompiled C source files live |
+| `symbol_addrs_path` | One or more symbol map files that name known addresses |
+| `disassemble_all` | When `true`, disassembles functions even if a `.c` source file already exists |
+
+### Example: segments block
+
+```yaml
+segments:
+  - name: dra
+    type: code
+    start: 0x00000000
+    vram:  0x800A0000
+    align: 4
+    subsegments:
+      - [0x42398, c, 42398]       # C source segment
+      - [0x44124, c, game_handlers]
+      - [0x47BB8, c, 47BB8]
+      - [0x3B3B4, .rodata, 42398]  # Read-only data
+      - [0x388D4, raw, g_PalEquipIcon]  # Raw binary blob
+```
+
+A subsegment entry of type `c` tells splat to look for a matching file under `src_path`. If that file contains an `INCLUDE_ASM` macro for a function, splat disassembles that function into `asm_path/nonmatchings/`. Once the function is fully decompiled and the macro removed, splat stops generating assembly for it.
+
+## How to run splat
+
+splat is invoked through the Makefile build system. The variable is defined as:
+
+```makefile
+SPLAT := $(and $(PYTHON_BIN),$(PYTHON_BIN)/)splat split
+```
+
+The `splat split` command receives the path to a config YAML:
+
+```bash
+splat split config/splat.us.dra.yaml
+```
+
+In practice you run the full extraction through `make`:
+
+```bash
+make extract VERSION=us
+```
+
+This calls `./sotn.sh extract-assets config/assets.us.yaml`, which internally drives splat for each overlay defined in the asset config.
+
+## Output structure
+
+After running splat on an overlay you get:
+
+```
+asm/us/dra/
+├── nonmatchings/
+│   └── dra/
+│       ├── func_800E2398.s     # Functions not yet decompiled
+│       ├── func_800E4A14.s
+│       └── ...
+└── data/
+    ├── dra_header.data.s
+    └── ...
+
+assets/dra/
+├── g_PalEquipIcon.bin
+└── ...
+
+build/us/
+└── dra.ld                      # Generated linker script
+```
+
+The `nonmatchings/` subdirectory holds one `.s` file per undecompiled function. When you successfully decompile a function and remove its `INCLUDE_ASM` macro, that `.s` file moves to `matchings/` on the next build.
+
+## What generated assembly looks like
+
+```mips
+# File: asm/us/dra/nonmatchings/dra/func_800E2398.s
+
+.set noat
+.set noreorder
+
+glabel func_800E2398
+/* 042398 800E2398 27BDFFE8 */  addiu $sp, $sp, -0x18
+/* 04239C 800E239C AFBF0014 */  sw    $ra, 0x14($sp)
+/* 0423A0 800E23A0 AFB00010 */  sw    $s0, 0x10($sp)
+/* 0423A4 800E23A4 0C03D09E */  jal   func_800F4278
+/* 0423A8 800E23A8 00000000 */   nop
+/* 0423AC 800E23AC 8FBF0014 */  lw    $ra, 0x14($sp)
+/* 0423B0 800E23B0 8FB00010 */  lw    $s0, 0x10($sp)
+/* 0423B4 800E23B4 03E00008 */  jr    $ra
+/* 0423B8 800E23B8 27BD0018 */   addiu $sp, $sp, 0x18
+```
+
+Each line shows the file offset, the virtual RAM address, the raw hex word, and the disassembled instruction. The `glabel` directive defines the function entry point that the linker uses to verify placement.
+
+<Tip>
+  Symbol files under `config/symbols.us.*.txt` let you give meaningful names to known addresses. Adding a symbol like `func_800F4278 = 0x800F4278;` will make splat (and asm-differ) use the name instead of the raw address throughout all generated assembly.
+</Tip>
+
+<Warning>
+  splat reads the binary at `target_path`, which must be a real extracted disc image file. The repository does not ship any game assets — you must provide your own legal copy of the game.
+</Warning>
+
+## Further reading
+
+- [splat on GitHub](https://github.com/ethteck/splat) — source code, issue tracker, and documentation

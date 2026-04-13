@@ -1,0 +1,141 @@
+---
+title: "Using asm-differ to verify decompilation matches"
+description: "How to run asm-differ's diff.py to compare compiled output against the original SotN binary, read the color-coded diff, and configure diff_settings.py."
+---
+
+asm-differ (`diff.py`) is the tool you use to confirm whether a decompiled function produces output that is byte-for-byte identical to the original binary. It disassembles both the original binary and your compiled build side-by-side, highlights differences in color, and lets you iterate in a watch mode that re-runs the diff automatically every time you save a source file. A clean, all-green diff means the function matches.
+
+## Setup
+
+asm-differ lives at `tools/asm-differ/` (a git submodule). The Makefile variables are:
+
+```makefile
+ASMDIFFER_APP := tools/asm-differ/diff.py
+ASMDIFFER_DIR := tools/asm-differ
+```
+
+Initialize the submodule if you haven't already:
+
+```bash
+git submodule init tools/asm-differ
+git submodule update tools/asm-differ
+```
+
+## Running a diff
+
+The basic invocation is:
+
+```bash
+python3 tools/asm-differ/diff.py -mwo --overlay <overlay> <function_name>
+```
+
+For example, to diff `func_800E2398` in the `dra` overlay of the US build:
+
+```bash
+python3 tools/asm-differ/diff.py -mwo --overlay dra func_800E2398
+```
+
+The `decompile.py` tool constructs this command for you and prints it after decompiling:
+
+```bash
+python3 tools/decompile.py func_800E2398 --overlay dra
+# Output includes the asm-differ command to use
+```
+
+### Common flags
+
+| Flag | Meaning |
+|------|---------|
+| `-m` | Run in watch mode — rebuild and re-diff on every file save |
+| `-w` | Show all whitespace differences |
+| `-o` | Display the function's object file offset |
+| `--overlay` | Which overlay to diff against (e.g. `dra`, `stlib`, `bo0`) |
+| `--version` | Game version to use (`us`, `hd`, `pspeu`, `saturn`; default: `us`) |
+| `-3` | Three-column display: target, current, previous |
+| `-c` | Count instructions that differ |
+
+## diff_settings.py
+
+asm-differ reads project-specific settings from `diff_settings.py` at the repository root. This file tells asm-differ where to find the original binary (`baseimg`), your compiled binary (`myimg`), the map file (`mapfile`), the source directories to search, and which object-dump executable to use.
+
+```python
+# diff_settings.py (excerpt)
+
+def add_custom_arguments(parser):
+    parser.add_argument("--version", default=os.getenv("VERSION") or "us", ...)
+    parser.add_argument("--overlay", default="dra", ...)
+
+def apply(config, args):
+    version = args.version
+    # ...
+    config["baseimg"] = os.path.join(baseimgRoot[version], path_prefix,
+                                     f"{name}.{binaryExt[version]}")
+    config["myimg"]   = os.path.join(f"build/{version}", f"{name}.{binaryExt[version]}")
+    config["mapfile"] = os.path.join(f"build/{version}", f"{name_prefix}{name.lower()}.map")
+    config["source_directories"] = ["include", f"src/{overlay}", f"asm/{version}/{overlay}"]
+    config["objdump_executable"] = "mipsel-linux-gnu-objdump"
+    config["arch"] = "mipsel"  # or "sh2" for saturn
+```
+
+The `--overlay` argument controls which binary pair is loaded. For stage overlays the name is the directory under `src/st/` (e.g. `stlib`). For boss overlays it starts with `bo` (e.g. `bo0`).
+
+<Note>
+  Both `baseimg` (the original disc file under `disks/`) and `myimg` (your compiled output under `build/`) must exist before you can diff. Run `make extract` to populate `disks/` and `make build` to populate `build/`.
+</Note>
+
+## Reading the diff output
+
+A **passing (matching) diff** looks like this — both columns are identical and no lines are highlighted:
+
+```
+func_800E2398:
+  addiu  $sp, $sp, -0x18        addiu  $sp, $sp, -0x18
+  sw     $ra, 0x14($sp)         sw     $ra, 0x14($sp)
+  sw     $s0, 0x10($sp)         sw     $s0, 0x10($sp)
+  jal    func_800F4278           jal    func_800F4278
+   nop                            nop
+  lw     $ra, 0x14($sp)         lw     $ra, 0x14($sp)
+  lw     $s0, 0x10($sp)         lw     $s0, 0x10($sp)
+  jr     $ra                    jr     $ra
+   addiu  $sp, $sp, 0x18         addiu  $sp, $sp, 0x18
+```
+
+A **failing diff** highlights diverging lines. The left column is the original, the right is your build:
+
+```
+func_800E4A14:
+  lw     $a0, 0x18($a0)   |    lw     $a0, 0x1c($a0)   ← wrong offset
+  nop                           nop
+  addiu  $v0, $v0, -0x10  |    addiu  $v0, $v0, -0x8   ← wrong constant
+```
+
+### Common diff artifacts and what they mean
+
+| Diff pattern | Likely cause |
+|---|---|
+| Different struct field offsets (`0x18` vs `0x1c`) | Wrong struct layout or accessing the wrong field |
+| Different branch targets | Extra or missing instructions changing relative offsets |
+| `jal func_XXXXXXXX` vs `jal func_YYYYYYYY` | Calling a different function; check surrounding code |
+| Extra `nop` after branch/jump | Compiler filled a delay slot differently; try reordering expressions |
+| Swapped registers (`$s0` vs `$s1`) | Variable assignment order differs; check how many values are live at once |
+| Wrong immediate constant | Integer literal uses the wrong size or signedness |
+| Entire trailing block missing | Function is longer than expected; check for inlined sub-functions |
+
+<Tip>
+  Use `-3` (three-column mode) when iterating: the third column shows the previous diff so you can see whether a change improved or worsened the match.
+</Tip>
+
+## sotn_diff.py: binary-level diff
+
+The project also ships `tools/sotn_diff.py`, which is a lower-level complement to asm-differ. Instead of a function-by-function comparison it finds the **first instruction difference** between two full overlay binaries and resolves call targets using the map file:
+
+```bash
+python3 tools/sotn_diff.py -b DRA.BIN -m dra.map
+python3 tools/sotn_diff.py --version pspeu -b dra.bin -m dra.map
+```
+
+This is useful for a quick sanity check of an entire overlay when you want to know where the first divergence is without drilling into individual functions.
+
+## Further reading
+
+- [asm-differ on GitHub](https://github.com/simonlindholm/asm-differ) — source code, full flag reference, and configuration documentation

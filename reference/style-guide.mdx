@@ -1,0 +1,421 @@
+---
+title: "SOTN Decomp coding style and naming conventions"
+description: "C coding standards for SOTN Decomp: types.h aliases, naming table, clang-format rules, decimal vs hex usage, boolean conventions, and comment standards."
+keywords: ["style guide", "naming conventions", "C code", "formatting", "clang-format", "types", "documentation"]
+---
+
+The SOTN Decomp project targets an exact binary match with the original PlayStation executable. Every style decision is made in service of that goal: code must be readable and reviewable by human contributors, but it must also produce machine code that the compiler turns into the same bytes as the original game. This guide documents the conventions enforced across the project. When in doubt, prefer clarity over brevity.
+
+## Types
+
+All code uses the project-specific integer types defined in `include/types.h`. Do **not** use standard C types such as `char`, `short`, `int`, `long`, `float`, or their `signed`/`unsigned` variants.
+
+```c
+// types.h — the canonical type aliases
+typedef signed char      s8;
+typedef signed short     s16;
+typedef signed int       s32;
+typedef signed long long s64;
+typedef unsigned char    u8;
+typedef unsigned short   u16;
+typedef unsigned int     u32;
+typedef unsigned long long u64;
+typedef signed char      byte;
+```
+
+The `f32` and `f16` types are fixed-point unions, not IEEE floats:
+
+```c
+typedef union {
+    s32 val;
+    struct { s16 lo; s16 hi; } i;
+} f32; // 16.16 fixed-point
+
+typedef union {
+    s16 val;
+    struct { u8 lo; u8 hi; } i;
+} f16; // 8.8 fixed-point
+```
+
+<Note>
+`f32` and `f16` are **not** floating-point types. The `f` prefix refers to the fixed-point representation used by the PSX SDK. Use the `FIX()`, `FIX_TO_I()`, and `I_TO_FIX()` macros to convert between fixed-point and integer values.
+</Note>
+
+All `enum` and `struct` types are always written as `typedef`s:
+
+```c
+// correct
+typedef struct {
+    s32 x;
+    s32 y;
+} Point32;
+
+typedef enum {
+    WALL_NONE,
+    WALL_TOP,
+} WallSide;
+```
+
+Note that `enum typedef`s are implicitly `s32`, so they cannot be used directly as function parameter types when the function signature must match an original that uses a plain integer.
+
+## Naming conventions
+
+| Identifier type | Style | Example |
+|----------------|-------|---------|
+| Local variables | `camelCase` | `entityRotation` |
+| Global variables | `g_PascalCase` | `g_SettingsSoundMode` |
+| Static variables | `s_PascalCase` | `s_ZeroVec` |
+| Struct members | `camelCase` | `hitboxWidth` |
+| Struct types | `PascalCase` | `RoomHeader` |
+| Enum types | `PascalCase` | `EntitySteps` |
+| Enum values | `SCREAMING_SNAKE_CASE` | `ENTITY_STEP_0` |
+| Defines / macros | `SCREAMING_SNAKE_CASE` | `PAD_UP`, `GET_PLAYER(x)` |
+| Functions | `PascalCase` | `UpdateAccel` |
+| File names | `snake_case` | `include_asm.h` |
+
+The `s_` prefix applies to **all** static variables, including those declared `static` inside a function body.
+
+When choosing a name, prefer clarity over brevity:
+
+```c
+// good
+s32 entityRotation;
+s32 frameCounter;
+
+// avoid
+s32 r;
+s32 fc;
+```
+
+The project's canonical glossary terms (from `docs/NAMING.md`) must be used consistently:
+
+- **Entity** — any game object with its own logic and life-span (player, enemy, item, trigger).
+- **Stage** — a self-contained area of the castle (e.g. `NO3`, `NZ0`). Not "zone", "level", or "area".
+- **Room** — the camera-bounded sub-region of a stage. Not "area" or "map".
+- **Player** — the controllable character. Use `player` rather than character names when code is shared between Alucard, Richter, and Maria.
+- **State machine** — each entity's `step`-driven behaviour system. Not "AI" or "logic".
+
+## Formatting
+
+Formatting is enforced by `clang-format`. The `.clang-format` file at the project root configures:
+
+- **4-space indentation** — tabs are never used.
+- **80-column line limit**.
+- **Opening brace on the same line** as the statement (`if (cond) {`).
+- **Pointer on the type**, not the variable: `s32* var;` not `s32 *var;`.
+- **`case` labels are indented** inside `switch` blocks.
+
+Several conventions are not caught by clang-format:
+
+**Blank line between declarations and first statement:**
+
+```c
+// correct
+s32 var = 0;
+
+func();
+
+// avoid
+s32 var = 0;
+func();
+```
+
+**Combine declaration and definition when possible:**
+
+```c
+// correct
+s32 var = 0;
+
+// avoid
+s32 var;
+
+var = 0;
+```
+
+**Blank lines between `switch` cases:**
+
+```c
+switch (self->step) {
+case 0:
+    Init();
+    self->step = 1;
+    break;
+
+case 1:
+    Update();
+    break;
+
+case 2:
+    Destroy();
+    break;
+}
+```
+
+## Number representation
+
+Use decimal or hexadecimal based on the semantic meaning of the value:
+
+### Use decimal for
+
+- Timer values
+- Colours and alpha channel values
+- Array sizes and indices
+
+```c
+self->timer = 30;
+u8 alpha = 128;
+u8 digits[4];
+```
+
+### Use hexadecimal for
+
+- Angle values (the codebase uses fixed-point angles inconsistently, but hex is preferred for round values)
+- Memory addresses
+- Bitmasks
+
+```c
+if (self->flags & 0x80000000) { ... }     // FLAG_DESTROY_IF_OUT_OF_CAMERA
+self->attackElement = 0x8000;             // ELEMENT_FIRE
+/* 0x7C */ s16 timer;                     // struct offset comment
+```
+
+## Boolean conventions
+
+If a function returns only `0` or `1` and is used in conditionals, declare its return type as `bool` and use `false` / `true` for the return values:
+
+```c
+bool IsAlucart(void) {
+    if (/* condition */) {
+        return true;
+    }
+    return false;
+}
+```
+
+The project defines `bool` as `signed int` in `types.h` for non-C++ compilation:
+
+```c
+#ifndef __cplusplus
+enum { false, true };
+typedef signed int bool;
+#endif
+```
+
+## Conditionals and loops
+
+### Always use braces
+
+Every conditional and loop body uses `{}`, even if it contains only one statement:
+
+```c
+// correct
+if (cond) {
+    DoThing();
+}
+
+// never
+if (cond)
+    DoThing();
+```
+
+### Prefer `if-else` over early return
+
+```c
+// correct
+if (cond) {
+    foo();
+} else {
+    bar();
+}
+
+// avoid
+if (cond) {
+    foo();
+    return;
+}
+bar();
+```
+
+**Exception:** An early-return guard at the very top of a function is acceptable when the function body would otherwise be deeply indented:
+
+```c
+void DrawHud(void) {
+    if (!g_HudEnabled) {
+        return;
+    }
+    // the rest of the function is not inside an else block
+}
+```
+
+### Boolean expressions
+
+- Flag checks and boolean-returning functions do **not** need `== 0` or `!= 0`:
+
+```c
+// correct
+if (self->flags & FLAG_DEAD) { ... }
+if (IsAlucart()) { ... }
+
+// avoid
+if ((self->flags & FLAG_DEAD) != 0) { ... }
+if (IsAlucart() != 0) { ... }
+```
+
+- When `&&` or `||` chains include arithmetic comparisons or bitwise operators, add parentheses around each sub-expression:
+
+```c
+// correct
+if ((self->posX > 100) && (self->flags & FLAG_KEEP_ALIVE_OFFCAMERA)) { ... }
+
+// avoid
+if (self->posX > 100 && self->flags & FLAG_KEEP_ALIVE_OFFCAMERA) { ... }
+```
+
+- Spacing around conditional and loop blocks improves readability — add a blank line before and after where it helps.
+
+## Arrays
+
+- Avoid hardcoding array sizes when the compiler can infer them; this makes future modifications easier:
+
+```c
+// correct — size is derived from initialiser
+static const s16 g_DamageTable[] = { 10, 20, 30, 40 };
+
+// avoid — duplicating the size is a maintenance hazard
+static const s16 g_DamageTable[4] = { 10, 20, 30, 40 };
+```
+
+- Use the `LEN()` macro from `common.h` to get an array's element count at compile time:
+
+```c
+for (s32 i = 0; i < LEN(g_DamageTable); i++) { ... }
+```
+
+- clang-format can produce unexpected line breaks in array initialisers. Experiment with and without a trailing comma after the last element to find whichever formatting looks better.
+
+## Documentation and comments
+
+### File header
+
+Every `.c` and `.h` file begins with a short description of the system it implements. For stage overlays there is already a brief description — feel free to extend it:
+
+```c
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// This file implements the Marble Gallery stage overlay.
+// Handles room transitions, enemy spawning, and the clock hands mechanism.
+```
+
+### Function documentation
+
+Optional multiline comments are used for non-obvious functions:
+
+```c
+/**
+ * Advance the entity's animation by one frame, applying the frame
+ * properties (hitbox size, unk10, unk12) from the current pose.
+ * Returns the frame number that was displayed.
+ */
+u32 UpdateAnim(s8* frameProps, AnimationFrame** anims) { ... }
+```
+
+Use `//` for inline explanations of unusual behaviour:
+
+```c
+// The PSP version masks rand() to 15 bits; PSX does not.
+s32 roll = Random() & PSP_RANDMASK;
+```
+
+### Bug and fake markers
+
+Bugs present in the original game code are annotated above the responsible line:
+
+```c
+//! @bug hitPoints is decremented before checking for death,
+//!      which can leave hitPoints at -1 on the frame of death.
+self->hitPoints -= damage;
+if (self->hitPoints <= 0) { ... }
+```
+
+Decompiler-introduced fakery that does not match the original source intent is marked:
+
+```c
+// !FAKE: compiler would have used a register here, not a stack slot
+s32 temp = self->posX.i.hi;
+```
+
+### Struct offset comments
+
+Struct field offsets are documented inline using hex addresses in comments:
+
+```c
+typedef struct {
+    /* 0x00 */ f32 posX;
+    /* 0x04 */ f32 posY;
+    /* 0x08 */ s32 velocityX;
+    /* 0x0C */ s32 velocityY;
+} Entity;
+```
+
+### What to name vs. leave unnamed
+
+If you are unsure what a variable, function, or data table does, **leave it unnamed** rather than guess. An unknown name like `D_800A37D8` is preferable to a wrong name that misleads future contributors. Add a comment noting your uncertainty when making a PR:
+
+```c
+// Unclear: appears related to palette animation timing.
+// Revisit when func_800EAD7C is decompiled.
+extern s32 D_800AE270;
+```
+
+## Quick-reference example
+
+The following function demonstrates all major style conventions applied together:
+
+```c
+/**
+ * EntitySkeleton — state machine for the Skeleton enemy.
+ * Patrols until the player is in range, then throws bones.
+ */
+void EntitySkeleton(Entity* self) {
+    ET_Skeleton* ext = (ET_Skeleton*)&self->ext;
+    s32 distToPlayer;
+
+    switch (self->step) {
+    case 0:
+        InitializeEntity(g_EInitSkeleton);
+        self->hitPoints = 30;
+        ext->initialX = self->posX.i.hi;
+        self->step = 1;
+        break;
+
+    case 1:
+        if (self->step_s == 0) {
+            self->animSet = ANIMSET_OVL(2);
+            self->step_s = 1;
+        }
+        distToPlayer = g_Player.entity.posX.i.hi - self->posX.i.hi;
+        if (distToPlayer < 0) {
+            distToPlayer = -distToPlayer;
+        }
+        if (distToPlayer < 64) {
+            self->step = 2;
+        }
+        break;
+
+    case 2:
+        //! @bug ext->attackTimer is never reset on entry to this step.
+        ext->attackTimer++;
+        if (ext->attackTimer >= 30) {
+            ext->attackTimer = 0;
+            g_api.CreateEntFactoryFromEntity(self, FACTORY(E_BONE, 0), 0);
+        }
+        if (self->flags & FLAG_DEAD) {
+            self->step = 3;
+        }
+        break;
+
+    case 3:
+        DestroyEntity(self);
+        break;
+    }
+}
+```

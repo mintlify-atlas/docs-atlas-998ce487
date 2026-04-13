@@ -1,0 +1,438 @@
+---
+title: "Entity system: object lifecycle, states, and flags"
+description: "Reference for Entity struct fields, step/step_s state machine, EntityDrawFlags, EntityFlag, key ET_* extension types, and the entity lifecycle in SOTN Decomp."
+keywords: ["entity", "game object", "state machine", "EntityDrawFlags", "EntityFlag", "ET_", "PfnEntityUpdate"]
+---
+
+Every interactive object in Symphony of the Night — enemies, items, weapons, doors, particles, and the player — is an **entity**. The entity system is the backbone of all gameplay: a fixed pool of `Entity` structs is allocated at startup, and individual objects are created, updated, and destroyed within that pool. Understanding the `Entity` struct and its lifecycle is essential to reading or writing any stage code in the decompilation.
+
+## The `Entity` struct
+
+Defined in `include/game.h`, `Entity` is 0xBC bytes and contains all of the fields the engine needs to position, animate, update, and draw any game object. The first 0x7C bytes are the **common header** shared by every entity; bytes `0x7C`–`0xB4` are the **extension union** (`Ext ext`) whose layout varies per entity type.
+
+```c
+typedef struct Entity {
+    /* 0x00 */ f32 posX;
+    /* 0x04 */ f32 posY;
+    /* 0x08 */ s32 velocityX;
+    /* 0x0C */ s32 velocityY;
+    /* 0x10 */ s16 hitboxOffX;
+    /* 0x12 */ s16 hitboxOffY;
+    /* 0x14 */ u16 facingLeft;
+    /* 0x16 */ u16 palette;
+    /* 0x18 */ u8  blendMode;    // refer to enum BlendModes
+    /* 0x19 */ u8  drawFlags;    // refer to enum EntityDrawFlags
+    /* 0x1A */ s16 scaleX;       // 0x100 = 1.0, enabled with ENTITY_SCALEX
+    /* 0x1C */ s16 scaleY;       // 0x100 = 1.0, enabled with ENTITY_SCALEY
+    /* 0x1E */ s16 rotate;       // 0x1000 = 360°, enabled with ENTITY_ROTATE
+    /* 0x20 */ s16 rotPivotX;
+    /* 0x22 */ s16 rotPivotY;
+    /* 0x24 */ u16 zPriority;
+    /* 0x26 */ u16 entityId;
+    /* 0x28 */ PfnEntityUpdate pfnUpdate;  // update callback
+    /* 0x2C */ u16 step;          // primary state machine step
+    /* 0x2E */ u16 step_s;        // secondary/sub-step
+    /* 0x30 */ u16 params;        // spawn parameters from room layout
+    /* 0x32 */ u16 entityRoomIndex;
+    /* 0x34 */ s32 flags;         // refer to enum EntityFlag
+    /* 0x38 */ s16 : 16;          // padding
+    /* 0x3A */ u16 enemyId;       // enemy table index / weapon slot index
+    /* 0x3C */ u16 hitboxState;
+    /* 0x3E */ s16 hitPoints;
+    /* 0x40 */ s16 attack;
+    /* 0x42 */ u16 attackElement;
+    /* 0x44 */ u16 hitParams;
+    /* 0x46 */ u8  hitboxWidth;
+    /* 0x47 */ u8  hitboxHeight;
+    /* 0x48 */ u8  hitFlags;      // bit 0: entity took a hit this frame
+    /* 0x49 */ u8  nFramesInvincibility;
+    /* 0x4A */ s16 unk4A;
+    /* 0x4C */ AnimationFrame* anim;
+    /* 0x50 */ u16 pose;
+    /* 0x52 */ s16 poseTimer;
+    /* 0x54 */ s16 animSet;
+    /* 0x56 */ s16 animCurFrame;
+    /* 0x58 */ s16 stunFrames;
+    /* 0x5A */ u16 unk5A;
+    /* 0x5C */ struct Entity* parent;    // head of multi-part chain
+    /* 0x60 */ struct Entity* nextPart;  // next link in chain
+    /* 0x64 */ s32 primIndex;
+    /* 0x68 */ u16 unk68;
+    /* 0x6A */ u16 hitEffect;
+    /* 0x6C */ u8  opacity;       // enabled with ENTITY_OPACITY
+    /* 0x6D */ u8  unk6D[11];
+    /* 0x78 */ s32 unk78;
+    /* 0x7C */ Ext ext;           // type-specific extension (60 bytes)
+    /* 0xB8 */ struct Entity* unkB8;
+} Entity; // size = 0xBC
+```
+
+### Field reference
+
+| Offset | Field | Type | Description |
+|--------|-------|------|-------------|
+| `0x00` | `posX` | `f32` | World X position (fixed-point float, integer + fractional halves) |
+| `0x04` | `posY` | `f32` | World Y position |
+| `0x08` | `velocityX` | `s32` | Horizontal velocity in fixed-point units |
+| `0x0C` | `velocityY` | `s32` | Vertical velocity in fixed-point units |
+| `0x10` | `hitboxOffX` | `s16` | Hitbox X offset from entity origin |
+| `0x12` | `hitboxOffY` | `s16` | Hitbox Y offset from entity origin |
+| `0x14` | `facingLeft` | `u16` | Non-zero means entity faces left (sprite is flipped) |
+| `0x16` | `palette` | `u16` | CLUT/palette index used for rendering |
+| `0x18` | `blendMode` | `u8` | Blend mode flags; see `BlendModes` |
+| `0x19` | `drawFlags` | `u8` | Draw modifier flags; see `EntityDrawFlags` |
+| `0x1A` | `scaleX` | `s16` | Horizontal scale: `0x100` = 1.0; requires `ENTITY_SCALEX` |
+| `0x1C` | `scaleY` | `s16` | Vertical scale: `0x100` = 1.0; requires `ENTITY_SCALEY` |
+| `0x1E` | `rotate` | `s16` | Rotation: `0x1000` = 360°; requires `ENTITY_ROTATE` |
+| `0x20` | `rotPivotX` | `s16` | X centre of rotation |
+| `0x22` | `rotPivotY` | `s16` | Y centre of rotation |
+| `0x24` | `zPriority` | `u16` | Ordering table depth (lower = drawn in front) |
+| `0x26` | `entityId` | `u16` | Type identifier within the stage entity set |
+| `0x28` | `pfnUpdate` | `PfnEntityUpdate` | Pointer to the entity's update function |
+| `0x2C` | `step` | `u16` | Primary state machine step |
+| `0x2E` | `step_s` | `u16` | Secondary (sub) step within the current state |
+| `0x30` | `params` | `u16` | Packed parameters from the room layout data |
+| `0x32` | `entityRoomIndex` | `u16` | Index of this entity's slot within the room layout |
+| `0x34` | `flags` | `s32` | Behaviour flags; see `EntityFlag` |
+| `0x3A` | `enemyId` | `u16` | Index into the enemy definition table; weapon slot index for Alucard weapons |
+| `0x3C` | `hitboxState` | `u16` | Current hitbox collision state |
+| `0x3E` | `hitPoints` | `s16` | Remaining health; `0` = dead |
+| `0x40` | `attack` | `s16` | Base attack damage value |
+| `0x42` | `attackElement` | `u16` | Elemental damage type flags; see `Elements` |
+| `0x44` | `hitParams` | `u16` | Extra hit parameters |
+| `0x46` | `hitboxWidth` | `u8` | Hitbox half-width in pixels |
+| `0x47` | `hitboxHeight` | `u8` | Hitbox half-height in pixels |
+| `0x48` | `hitFlags` | `u8` | Bit `0` is set when the entity received a hit this frame |
+| `0x49` | `nFramesInvincibility` | `u8` | Remaining invincibility frames after taking a hit |
+| `0x4C` | `anim` | `AnimationFrame*` | Pointer to the current animation sequence |
+| `0x50` | `pose` | `u16` | Current pose index within the animation |
+| `0x52` | `poseTimer` | `s16` | Frames remaining in the current pose |
+| `0x54` | `animSet` | `s16` | Animation set identifier |
+| `0x56` | `animCurFrame` | `s16` | Current rendered frame within the animation set |
+| `0x58` | `stunFrames` | `s16` | Remaining stun frames |
+| `0x5C` | `parent` | `Entity*` | Head entity of a multi-part chain; `NULL` for single entities |
+| `0x60` | `nextPart` | `Entity*` | Next entity part in the chain linked list |
+| `0x64` | `primIndex` | `s32` | Index into the primitive allocation table |
+| `0x6A` | `hitEffect` | `u16` | Visual hit effect type |
+| `0x6C` | `opacity` | `u8` | Opacity/brightness value; enabled with `ENTITY_OPACITY` |
+| `0x7C` | `ext` | `Ext` | Type-specific data union (60 bytes) |
+
+## The state machine: `step`, `step_s`, and `pfnUpdate`
+
+Each entity drives its own behaviour through a lightweight state machine. On every game frame the engine calls the function pointer stored in `pfnUpdate`:
+
+```c
+typedef void (*PfnEntityUpdate)(struct Entity*);
+```
+
+Inside that function the entity reads `self->step` in a `switch` statement and branches to the appropriate behaviour. `step_s` is a secondary step for multi-phase states within a single `step` value. Both fields start at `0` when an entity is initialised.
+
+```c
+// Typical entity update function pattern
+void EntitySkeleton(Entity* self) {
+    switch (self->step) {
+    case 0:
+        // Initialise: set animation, hitbox, flags
+        InitializeEntity(g_EInitSkeleton);
+        self->hitPoints = 30;
+        self->step = 1;
+        break;
+
+    case 1:
+        // Idle: wait for player to come within range
+        if (self->step_s == 0) {
+            SetAnimation(self, ANIM_IDLE);
+            self->step_s = 1;
+        }
+        if (PlayerInRange(self, 64)) {
+            self->step = 2;
+        }
+        break;
+
+    case 2:
+        // Attack: throw bones
+        if (self->flags & FLAG_DEAD) {
+            self->step = 3;
+        }
+        break;
+
+    case 3:
+        // Death
+        PlayDeathEffect(self);
+        DestroyEntity(self);
+        break;
+    }
+}
+```
+
+<Note>
+`step` and `step_s` are `u16` fields. Setting `step` to a new value resets `step_s` to `0` by convention — the init block inside a case typically checks `step_s == 0` to run one-time setup.
+</Note>
+
+## `EntityDrawFlags` enum
+
+Controls which optional rendering features are active for an entity. The `drawFlags` byte is tested as a bitmask on every draw call.
+
+| Value | Name | Description |
+|-------|------|-------------|
+| `0x00` | `ENTITY_DEFAULT` | Plain rendering; fastest drawing path |
+| `0x01` | `ENTITY_SCALEX` | Use `entity->scaleX` for horizontal scaling |
+| `0x02` | `ENTITY_SCALEY` | Use `entity->scaleY` for vertical scaling |
+| `0x04` | `ENTITY_ROTATE` | Use `entity->rotate` for rotation |
+| `0x08` | `ENTITY_OPACITY` | Use `entity->opacity`; enables texture shading |
+| `0x10` | `ENTITY_MASK_R` | Force red channel to 128; requires `ENTITY_OPACITY` |
+| `0x20` | `ENTITY_MASK_G` | Force green channel to 128; requires `ENTITY_OPACITY` |
+| `0x40` | `ENTITY_MASK_B` | Force blue channel to 128; requires `ENTITY_OPACITY` |
+| `0x80` | `ENTITY_BLINK` | Disable rendering on alternating frames of `g_Timer` |
+
+## `EntityFlag` enum
+
+The `flags` field encodes miscellaneous behaviour bits. Key values:
+
+| Value | Name | Description |
+|-------|------|-------------|
+| `0x100` | `FLAG_DEAD` | Entity must execute its death routine next frame |
+| `0x400000` | `FLAG_SUPPRESS_STUN` | Disable invincibility frames when hit |
+| `0x800000` | `FLAG_HAS_PRIMS` | Call `FreePrimitives` when the entity is destroyed |
+| `0x1000000` | `FLAG_NOT_AN_ENEMY` | Entity does not count as an enemy (skips enemy logic) |
+| `0x4000000` | `FLAG_KEEP_ALIVE_OFFCAMERA` | Do not destroy the entity when it leaves the viewport |
+| `0x8000000` | `FLAG_POS_CAMERA_LOCKED` | Entity position follows the camera |
+| `0x40000` | `FLAG_POS_PLAYER_LOCKED` | Entity position follows the player |
+| `0x40000000` | `FLAG_DESTROY_IF_BARELY_OUT_OF_CAMERA` | Destroy when barely off-screen |
+| `0x80000000` | `FLAG_DESTROY_IF_OUT_OF_CAMERA` | Destroy when fully off-screen |
+
+<Warning>
+`FLAG_DEAD` does **not** immediately destroy the entity. It signals the engine to call the entity's death handler on the next update. The entity's `step` value typically advances to a death state before this flag is examined.
+</Warning>
+
+## Entity extension types (`ET_*`)
+
+The `ext` union starting at offset `0x7C` provides 60 bytes of per-type state. Each entity type casts `self->ext` to its specific `ET_*` struct. These are declared in `include/entity.h`.
+
+<AccordionGroup>
+  <Accordion title="ET_EquipItemDrop — item drops from enemies">
+    ```c
+    typedef struct {
+        /* 0x7C */ u16 timer;
+        /* 0x7E */ s16 : 16;
+        /* 0x80 */ u8  aliveTimer;
+        /* 0x82 */ s16 : 16;
+        /* 0x84 */ s32 fallSpeed;
+        /* 0x88 */ s16 gravity;
+        /* 0x8A */ s16 sparkleTimer;
+        /* 0x8C */ u16 iconSlot;
+        /* 0x94 */ s32 castleFlag;
+    } ET_EquipItemDrop;
+    ```
+    Controls a piece of equipment dropped by a defeated enemy. `fallSpeed` and `gravity` simulate arc physics; `aliveTimer` counts down to automatic despawn; `castleFlag` records which castle-state bit to set when the item is picked up.
+  </Accordion>
+
+  <Accordion title="ET_NumericDamage — floating damage numbers">
+    ```c
+    typedef struct {
+        /* 0x7C */ u16 nPrims;
+        /* 0x7E */ u16 nDigits;
+        /* 0x80 */ u8  digits[4];
+        /* 0x84 */ u16 timer;
+        /* 0x86 */ s16 unk86;
+    } ET_NumericDamage;
+    ```
+    Drives the floating numeric display that appears above an enemy when it takes damage. `digits[]` holds individual digit values; `nDigits` is the count of digits to render.
+  </Accordion>
+
+  <Accordion title="ET_Weapon — player weapon entities">
+    ```c
+    typedef struct PACKED {
+        /* 0x7C */ s16 lifetime;
+        /* 0x80 */ s16 unk80;
+        /* 0x84 */ struct Entity* some_ent;
+        /* 0x88 */ s16 childPalette;
+        /* 0x8C */ struct Entity* parent;
+        /* 0x9C */ s32 accelerationX;
+        /* 0xA0 */ s32 accelerationY;
+        /* 0xA6 */ s16 vol;
+        /* 0xAC */ u8  anim;
+        /* 0xAE */ s16 equipId;
+    } ET_Weapon;
+    ```
+    Used by Alucard's held weapon entities. `parent` links back to the player entity; `lifetime` counts down active frames; `equipId` identifies the weapon from the equipment table.
+  </Accordion>
+
+  <Accordion title="ET_Bat — Bat familiar">
+    ```c
+    typedef struct {
+        /* 0x7C */ s16 unk7C;
+        /* 0x80 */ s16 previouslyInitialized;
+        /* 0x82 */ s16 batIndex;
+        /* 0x84 */ s16 randomMovementAngle;
+        /* 0x86 */ s16 targetAngle;
+        /* 0x88 */ s16 randomMovementScaler;
+        /* 0x8A */ s16 angleStep;
+        /* 0x8C */ s16 frameCounter;
+        /* 0x90 */ s32 unk90;
+        /* 0xA4 */ struct Entity* attackTarget;
+        /* 0xA8 */ s16 hasShotFireball;
+        /* 0xAC */ s16 cameraX;
+        /* 0xAE */ s16 cameraY;
+        /* 0xB0 */ s16 lastPlayerPosX;
+        /* 0xB2 */ s16 lastPlayerPosY;
+        /* 0xB4 */ struct Entity* follow;
+    } ET_Bat;
+    ```
+    State for the Bat familiar. Uses angle-based circular movement (`randomMovementAngle`, `targetAngle`, `angleStep`) to orbit the player and tracks `attackTarget` when firing fireballs.
+  </Accordion>
+
+  <Accordion title="ET_Faerie — Faerie familiar">
+    ```c
+    typedef struct {
+        /* 0x7C */ s16 : 16;
+        /* 0x7E */ s16 abilityId;
+        /* 0x80 */ s16 animationFlag;
+        /* 0x84 */ s16 randomMovementAngle;
+        /* 0x86 */ s16 targetAngle;
+        /* 0x88 */ s16 defaultDistToTargetLoc;
+        /* 0x8A */ s16 maxAngle;
+        /* 0x8C */ s16 frameCounter;
+        /* 0x90 */ s16 requireUncurseLuckCheck;
+        /* 0x92 */ s16 requireAntivenomLuckCheck;
+        /* 0x94 */ s16 requirePotionLuckCheck;
+        /* 0x96 */ s16 timer;
+        /* 0x98 */ u32 tileMapX;
+        /* 0x9C */ u32 tileMapY;
+        /* 0xA4 */ ServantSfxEventDesc* currentSfxEvent;
+    } ET_Faerie;
+    ```
+    State for the Faerie familiar. Stores luck-check requirements for each healing action and tile-map coordinates for collision queries.
+  </Accordion>
+
+  <Accordion title="ET_StagePopup — area name display">
+    ```c
+    typedef struct {
+        /* 0x7C */ struct Primitive* firstTextPrim;
+        /* 0x80 */ s32 timer;
+        /* 0x84 */ struct Primitive* boxPrim;
+        /* 0x88 */ struct Primitive* firstOutlinePrim;
+        /* 0x8C */ struct Primitive* firstDissolvePrim;
+        /* 0x90 */ s16 textOutlineBrightness;
+        /* 0x92 */ s16 textFillBrightness;
+    } ET_StagePopup;
+    ```
+    Manages the translucent area-name popup box. `timer` drives the fade-in and fade-out; brightness fields animate the text colour independently of the box.
+  </Accordion>
+
+  <Accordion title="ET_Dracula — Dracula boss">
+    ```c
+    typedef struct ET_Dracula {
+        /* 0x7C */ char pad_7C[4];
+        /* 0x80 */ struct Primitive* unk80;
+        /* 0x84 */ struct Primitive* unk84;
+        /* 0x8C */ s16 unk8C;
+        /* 0x90 */ u8  unk90;
+        /* 0x92 */ u8  unk92;
+        /* 0x94 */ u8  unk94;
+        /* 0x98 */ s16 unk98;
+        /* 0x9C */ s16 unk9C;
+        /* 0xA0 */ u8  unkA0;
+        /* 0xA1 */ u8  unkA1;
+        /* 0xA2 */ u8  unkA2;
+        /* 0xAC */ struct Primitive* prim;
+    } ET_Dracula;
+    ```
+    Extension for the Dracula boss entity. Holds primitive pointers for his cloak effects and phase-specific state bytes that track attack patterns.
+  </Accordion>
+
+  <Accordion title="ET_GaibonSlogra — paired boss entities">
+    ```c
+    typedef struct {
+        /* 0x7C */ char pad_7C[4];
+        /* 0x80 */ s16 timer;
+        /* 0x84 */ u8  attackMode;
+        /* 0x85 */ u8  flag;      // Slogra moveMode / Gaibon palette
+        /* 0x86 */ u8  nearDeath; // Slogra loses spear / Gaibon rage mode
+        /* 0x88 */ s32 speed;
+        /* 0x8C */ s16 angle;
+        /* 0x9C */ u8  pickupFlag;
+        /* 0x9D */ u8  grabedAscending;
+    } ET_GaibonSlogra;
+    ```
+    Shared extension struct for both Slogra and Gaibon. `nearDeath` toggles their phase-two behaviour; `flag` is interpreted differently depending on which boss is using the struct.
+  </Accordion>
+
+  <Accordion title="ET_EntFactory — entity spawner">
+    ```c
+    typedef struct {
+        /* 0x7C */ s16 unk7C;
+        /* 0x84 */ s16 randomMovementAngle;
+        /* 0x86 */ s16 targetAngle;
+        /* 0x8C */ struct Entity* parent;
+        /* 0x90 */ s16 newEntityId;
+        /* 0x94 */ s16 amount;
+        /* 0x96 */ s16 nPerCycle;
+        /* 0x98 */ s16 tCycle;
+        /* 0x9A */ s16 delay;
+        /* 0x9C */ s16 kind;
+        /* 0x9E */ s16 isNonCritical;
+        /* 0xA0 */ s16 paramsBase;
+        /* 0xA4 */ s16 origin;
+        /* 0xA6 */ s16 spawnIndex;
+    } ET_EntFactory;
+    ```
+    Used by the entity factory system to batch-spawn child entities over multiple frames. `nPerCycle` controls how many are spawned per tick; `tCycle` sets the delay between cycles.
+  </Accordion>
+</AccordionGroup>
+
+<Tip>
+The `ET_Placeholder` union (`u8[0x3C]`, `s16[0x1E]`, `u32[0xF]`) is reserved for M2C decompiler output. Any code using `ET_Placeholder` should be replaced with a proper named `ET_*` type before merging.
+</Tip>
+
+## Entity lifecycle
+
+```
+              ┌─────────────────────────────────────┐
+              │          Entity pool (g_Entities)    │
+              │  [slot 0] [slot 1] ... [slot N-1]   │
+              └─────────────────────────────────────┘
+                           │
+    ┌──────────────────────▼──────────────────────┐
+    │  1. Creation                                │
+    │     AllocEntity() / GetFreeEntity()         │
+    │     InitializeEntity() sets defaults        │
+    │     pfnUpdate assigned from entity set      │
+    └──────────────────────┬──────────────────────┘
+                           │
+    ┌──────────────────────▼──────────────────────┐
+    │  2. Update loop (every frame)               │
+    │     engine calls pfnUpdate(self)            │
+    │     entity reads self->step in switch       │
+    │     entity modifies its own fields          │
+    └──────────────────────┬──────────────────────┘
+                           │
+    ┌──────────────────────▼──────────────────────┐
+    │  3. Hit detection                           │
+    │     HitDetection() overlay callback runs    │
+    │     hitFlags set if collision detected      │
+    │     FLAG_DEAD may be set here               │
+    └──────────────────────┬──────────────────────┘
+                           │
+    ┌──────────────────────▼──────────────────────┐
+    │  4. Destruction                             │
+    │     DestroyEntity() zeroes the slot         │
+    │     FreePrimitives() if FLAG_HAS_PRIMS set  │
+    │     Slot is available for reuse             │
+    └─────────────────────────────────────────────┘
+```
+
+<CardGroup cols={2}>
+  <Card title="Creating entities" icon="circle-plus">
+    Use `AllocEntity(start, end)` to find a free slot in a range, or `GetFreeEntity(start, end)` from within stage code. Call `InitializeEntity()` with an `EInit` array to pre-fill the animation set, palette, and flags.
+  </Card>
+  <Card title="Destroying entities" icon="circle-minus">
+    Call `DestroyEntity(self)` to zero the slot. If `FLAG_HAS_PRIMS` is set in `flags`, `FreePrimitives(self->primIndex)` is called automatically. After destruction the slot is immediately available for reuse.
+  </Card>
+  <Card title="Multi-part entities" icon="link">
+    Complex enemies use a linked list via `parent` and `nextPart`. The head entity updates all parts; individual parts may have separate `ET_*` extension types. The `parent` pointer of all parts points to the same head slot.
+  </Card>
+  <Card title="Factory-spawned entities" icon="industry">
+    Use `CreateEntFactoryFromEntity(self, FACTORY(id, param), arg2)` to schedule batch spawning. The factory blueprint system controls spawn timing, count, and the initial `params` value of each spawned child.
+  </Card>
+</CardGroup>

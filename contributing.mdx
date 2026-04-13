@@ -1,0 +1,141 @@
+---
+title: "Contributing to the SOTN Decomp project"
+description: "Find good first issues, rename placeholder symbols, decompile functions, and open a pull request to help advance the Castlevania SotN matching decompilation."
+keywords: ["contributing", "pull request", "decompilation", "good first issue", "sotn", "open source"]
+---
+
+SOTN Decomp is an open community project and every contribution moves the decompilation forward. You don't need deep reverse engineering experience to start — some of the most valuable contributions are renaming placeholder functions and variables so the codebase becomes progressively more readable.
+
+## Before you contribute
+
+Familiarize yourself with the project by reading through the [build guide](https://github.com/Xeeynamo/sotn-decomp/wiki/Build) and making a successful local build first. Understanding how the project compiles will help you work on it more effectively. Playing Castlevania: Symphony of the Night is not required but is helpful for understanding what the code is actually doing.
+
+<Note>
+  The project does **not** accept pull requests that only fix spelling errors or reorganize sentences. Contributions should have meaningful technical impact — renaming a placeholder symbol, decompiling a function, or fixing a bug are all welcome.
+</Note>
+
+## Ways to contribute
+
+### Find a good first issue
+
+The project maintains a curated list of beginner-friendly tasks on GitHub. These issues are scoped to be approachable without needing to understand the full codebase.
+
+Browse [good first issues](https://github.com/Xeeynamo/sotn-decomp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) on the issue tracker to find something that fits your skill level.
+
+### Rename placeholder symbols
+
+When the initial decompilation priority is getting code to compile and match — not readability — most functions and data symbols are left with auto-generated placeholder names. Renaming them is one of the most impactful things you can do, and it requires no assembly or compiler knowledge.
+
+Placeholder names follow these prefixes:
+
+| Prefix | Meaning |
+|--------|---------|
+| `func_` | A function whose purpose is not yet known |
+| `D_` | A data symbol (variable, array, struct) not yet named |
+| `Unk` | An unknown type or field |
+
+To identify what a placeholder does, load the binary in a PlayStation 1 debugger or use tools like [decomp.me](https://decomp.me/) to study the function in context.
+
+### Decompile a function
+
+Decompiling means converting assembly instructions back into equivalent C code that compiles to an identical binary. The project uses several tools to assist with this:
+
+- **mips2c** (`tools/m2c`) — converts MIPS assembly to a C approximation
+- **asm-differ** (`tools/asm-differ`) — shows how your C output differs from the original assembly
+- **decomp-permuter** (`tools/decomp-permuter`) — tries code variations to find a closer match
+- **decomp.me** — a collaborative web tool where you can share and iterate on in-progress functions
+
+The [decompilation guide on the wiki](https://github.com/Xeeynamo/sotn-decomp/wiki/Decompilation) walks through the full workflow.
+
+## Contribution workflow
+
+<Steps>
+  <Step title="Fork and clone the repository">
+    Fork [Xeeynamo/sotn-decomp](https://github.com/Xeeynamo/sotn-decomp) on GitHub, then clone your fork locally:
+
+    ```bash
+    git clone https://github.com/<your-username>/sotn-decomp.git
+    cd sotn-decomp
+    git submodule update --init --recursive
+    ```
+  </Step>
+
+  <Step title="Create a branch">
+    Create a branch with a descriptive name for the work you are doing:
+
+    ```bash
+    git checkout -b rename/func-skeleton-update
+    ```
+
+    Use a consistent naming convention that describes the kind of change, for example `decomp/stage-are-boss-init` or `rename/D_80180000-player-state`.
+  </Step>
+
+  <Step title="Make your changes">
+    Edit the relevant source files in `src/`. If you are renaming a symbol, update every reference to it across the codebase. You can use `grep` or your editor's project-wide search to find all occurrences.
+
+    After making changes, rebuild to confirm nothing is broken:
+
+    ```bash
+    make VERSION=us
+    ```
+  </Step>
+
+  <Step title="Verify your build still matches">
+    Run a clean build and confirm the output is still byte-for-byte identical to the original:
+
+    ```bash
+    make clean VERSION=us
+    make extract VERSION=us
+    make VERSION=us
+    ```
+
+    If you have previously run `make expected`, the build system will compare against those files automatically. You can also manually verify with `shasum`:
+
+    ```bash
+    shasum build/us/DRA.BIN
+    shasum disks/us/DRA.BIN
+    ```
+
+    Both hashes must match.
+  </Step>
+
+  <Step title="Commit and open a pull request">
+    Write a clear commit message that explains what you changed and why. Then push your branch and open a pull request against the upstream repository.
+
+    ```bash
+    git add .
+    git commit -m "rename: D_80180000 -> g_PlayerState in dra"
+    git push origin rename/D_80180000-player-state
+    ```
+
+    In the pull request description, explain:
+    - What you changed (function name, overlay, etc.)
+    - How you determined the correct name or behavior
+    - Whether the build still matches after your change
+  </Step>
+</Steps>
+
+## What is not accepted
+
+<Warning>
+  Pull requests that **only** fix spelling errors or reorganize sentences will not be merged. The project focuses on contributions with direct technical impact on the decompilation.
+</Warning>
+
+Examples of contributions that are **not** currently accepted:
+
+- Reformatting whitespace or changing code style without a functional reason
+- Renaming a symbol to a generic placeholder that is no better than the existing one
+- Docs changes that reword existing content without adding new information
+
+## Getting help
+
+If you have questions, the best place to ask is the project's [Discord server](https://sotn-discord.xee.dev/). You can also open a GitHub issue to discuss a change before investing time in it.
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Set up your environment and make your first build before contributing.
+  </Card>
+  <Card title="Decompilation guide" icon="microchip" href="https://github.com/Xeeynamo/sotn-decomp/wiki/Decompilation">
+    Learn the full decompilation workflow on the project wiki.
+  </Card>
+</CardGroup>

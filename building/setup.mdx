@@ -1,0 +1,161 @@
+---
+title: "Set up the SOTN Decomp build toolchain and packages"
+description: "Install the mipsel-linux-gnu cross-compiler, Python toolchain, and all system dependencies needed to build Castlevania: Symphony of the Night from source."
+keywords: ["setup", "dependencies", "toolchain", "mipsel", "cross-compiler", "docker", "build environment"]
+---
+
+Before you can extract assets or compile the game, you need to install the required toolchain on your machine. The project requires a MIPS cross-compiler, a Python 3 virtual environment with several packages, Rust (for some internal tools), Go (for `sotn-disk`/`sotn-assets`), and a handful of system utilities. A Docker image is also provided if you prefer an isolated environment.
+
+## System requirements
+
+The project is developed and tested on Linux (Ubuntu Noble is the reference platform) and macOS. Windows is not officially supported; use WSL2 if you are on Windows.
+
+The minimum requirements are:
+
+- **OS**: Linux (Ubuntu 22.04+) or macOS
+- **Disk**: ~4 GB free space (source tree + extracted disc contents + build output)
+- **RAM**: 4 GB recommended
+
+## Install dependencies
+
+<Tabs>
+  <Tab title="Native (Ubuntu / Debian)">
+    Install all system packages with `apt`. These are the exact packages used in the official Docker image:
+
+    ```bash
+    sudo apt-get update && sudo apt-get install -y \
+      bchunk \
+      binutils-mipsel-linux-gnu \
+      binutils-sh-elf \
+      bsdmainutils \
+      rustup \
+      clang-format \
+      coreutils \
+      curl \
+      gcc-mipsel-linux-gnu \
+      git \
+      libelf-dev \
+      make \
+      ninja-build \
+      p7zip-full \
+      python3-pip \
+      python3-venv \
+      unzip \
+      wget \
+      xfonts-utils
+    ```
+
+    Next, create the Python virtual environment and install Python dependencies:
+
+    ```bash
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip3 install -r tools/requirements-python.txt
+    ```
+
+    <Note>
+      The Makefile expects the virtual environment at `.venv/` by default. You can override the path by setting `VENV_DIR` in your environment before running `make`.
+    </Note>
+
+    Install Go 1.24 or later. The `sotn-disk` and `sotn-assets` tools are written in Go and are built on demand when you first run `make`:
+
+    ```bash
+    # Download from https://go.dev/dl/ and follow the official install instructions,
+    # then verify:
+    go version
+    ```
+
+    Rust is required for several internal tools (mipsmatch, sotn_str). Install it via rustup:
+
+    ```bash
+    rustup default stable
+    ```
+  </Tab>
+  <Tab title="macOS">
+    Install system dependencies with Homebrew:
+
+    ```bash
+    brew install \
+      bchunk \
+      coreutils \
+      curl \
+      git \
+      make \
+      ninja \
+      p7zip \
+      python3 \
+      rustup \
+      wget
+    ```
+
+    The MIPS cross-compiler (`gcc-mipsel-linux-gnu`) must be installed manually on macOS. Follow the [mipsel cross-compiler setup guide](https://github.com/Xeeynamo/sotn-decomp/wiki/Build) on the project wiki for macOS-specific instructions.
+
+    Then set up the Python virtual environment:
+
+    ```bash
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip3 install -r tools/requirements-python.txt
+    ```
+  </Tab>
+  <Tab title="Docker">
+    The repository ships a `Dockerfile` based on Ubuntu Noble that includes every dependency pre-installed. This is the most reliable way to get a working environment without touching your host system.
+
+    <Steps>
+      <Step title="Build the image">
+        From the root of the repository, build and tag the Docker image:
+
+        ```bash
+        docker build --tag sotn-build:latest .
+        ```
+      </Step>
+      <Step title="Launch the container">
+        Mount the repository directory into the container so your edits are reflected immediately:
+
+        ```bash
+        docker run --name sotn-work -it \
+          -v $(pwd):/sotn \
+          -v sotn_venv:/sotn/.venv \
+          -v sotn_build:/sotn/build \
+          sotn-build
+        ```
+
+        The `.venv` and `build` directories are stored in named Docker volumes so they persist across container restarts.
+      </Step>
+      <Step title="Work inside the container">
+        You are now inside the container at `/sotn`. All `make` targets are available:
+
+        ```bash
+        make expected
+        ```
+      </Step>
+      <Step title="Re-attach to an existing container">
+        After your first session, restart and re-attach to the same container without rebuilding:
+
+        ```bash
+        docker start -ai sotn-work
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+</Tabs>
+
+## Update submodule dependencies
+
+Several tools (`asm-differ`, `m2c`, `maspsx`, `mipsmatch`) are Git submodules. Initialize them before your first build:
+
+```bash
+make update-dependencies
+```
+
+This fetches all submodules, downloads the prebuilt `cygnus` compiler binary, and installs Python packages.
+
+## Verify the setup
+
+Run the help target to confirm Make can parse the Makefile and print available targets:
+
+```bash
+make help
+```
+
+If the command prints a list of targets without errors, your environment is set up correctly. Proceed to [extract game assets](/building/extracting-assets).

@@ -1,0 +1,186 @@
+---
+title: "Naming conventions for SOTN Decomp functions and data"
+description: "Complete naming rules for functions, variables, types, files, and game concepts — including placeholder prefixes and terms to avoid in the codebase."
+keywords: ["naming conventions", "camelCase", "PascalCase", "entity", "stage", "room", "placeholder", "func_", "D_"]
+---
+
+Consistent naming makes it easier for contributors to navigate a large codebase and to understand unfamiliar functions at a glance. This page documents every naming rule used in SOTN Decomp, drawn from `docs/NAMING.md` and `docs/STYLE.md`.
+
+When in doubt, it is better to leave a symbol unnamed (or use a placeholder prefix) than to give it a wrong name. Wrong names mislead future contributors; placeholders are honest about uncertainty.
+
+## Game concept terminology
+
+These terms have specific meanings in the codebase. Using them consistently keeps code readable and avoids confusion between overlapping concepts.
+
+### Player
+
+The playable character controlled by the user. Use `player` — not `Alucard` or `Richter` — for variables and functions that apply to both characters. Functions exclusive to one character can use the character name, but shared logic must remain generic.
+
+### Entity
+
+An `Entity` is any object that has its own logic and a defined lifespan. This includes the player, enemies, interactive objects (candles, breakable walls), and dropped items. The `Entity` struct is defined in `include/entity.h`.
+
+Terms **not** used in this codebase for this concept: `Actor`, `Object`.
+
+### State machine
+
+Each entity runs a state machine controlled by its `step` field. The function that drives the state machine for an entity named `Foo` is called `EntityFoo`. The `step` name comes from debugging strings found in the original game binary.
+
+```c
+// Entity state machine for a bat enemy
+void EntityBat(Entity* self) {
+    switch (self->step) {
+    case 0:
+        InitializeAnimation(self, 0);
+        self->step++;
+        break;
+    case 1:
+        MoveTowardsPlayer(self);
+        break;
+    }
+}
+```
+
+Terms **not** used for state machine functions: `AI`, `logic`, `Update` (under evaluation as a future replacement for `Entity` prefix).
+
+### Stage
+
+The game is divided into **stages** — separately loaded binary overlays corresponding to castle locations. Stage names come from the disc path structure `ST/{stageName}`, where the path prefix `ST` is assumed to stand for "Stage."
+
+Examples: `NO0` (Marble Gallery), `NZ0` (Alchemy Laboratory), `CAT` (Catacombs).
+
+Terms **not** used for stages: `zone`, `level`, `area`, `map`.
+
+### Room
+
+Each stage contains **rooms** — the discrete areas bounded by the camera. When the player reaches a screen edge, the game loads a new room with a different layout and entity set.
+
+Terms **not** used for rooms: `area`, `map`.
+
+## Symbol naming table
+
+This table covers every symbol category in the codebase. Follow it exactly — the compiler is sensitive to type sizes, and consistent naming makes code review faster.
+
+| Category | Style | Example |
+|---|---|---|
+| Local variables | `camelCase` | `entityRotation` |
+| Global variables | `g_PascalCase` | `g_SettingsSoundMode` |
+| Static variables | `s_PascalCase` | `s_ZeroVec` |
+| Struct members | `camelCase` | `hitboxWidth` |
+| Struct types | `PascalCase` | `RoomHeader` |
+| Enum types | `PascalCase` | `EntitySteps` |
+| Enum values | `SCREAMING_SNAKE_CASE` | `ENTITY_STEP_0` |
+| Defines / macros | `SCREAMING_SNAKE_CASE` | `PAD_UP`, `GET_PLAYER(x)` |
+| Functions | `PascalCase` | `UpdateAccel` |
+| Files | `snake_case` | `include_asm.h` |
+
+The `s_PascalCase` rule applies to both file-scope `static` variables and `static` variables declared inside a function body.
+
+## Function naming
+
+Regular functions use `PascalCase`:
+
+```c
+void InitializePads(void) { ... }
+void CheckCollision(s32 x, s32 y, Collider* res, s32 unk) { ... }
+bool SetGameState(GameState gameState) { ... }
+```
+
+Entity state machine functions follow the `EntityFoo` pattern where `Foo` is the name of the entity:
+
+```c
+void EntityBat(Entity* self) { ... }
+void EntityCandleDrop(Entity* self) { ... }
+void EntityRoomTeleport(Entity* self) { ... }
+```
+
+## Variable naming examples
+
+```c
+// Global: g_PascalCase
+s16  g_CdVolumeTable[];
+s32  g_DebugEnabled;
+bool g_IsCloakLiningUnlocked;
+
+// Static file-scope or in-function static: s_PascalCase
+static u8  s_PadsRepeatTimer[16];
+static s16 s_ZeroVec;
+
+// Local variables: camelCase
+s32 entityRotation;
+u16 padData;
+RoomTeleport* tele;
+```
+
+## Struct and enum naming
+
+```c
+// Struct type: PascalCase
+typedef struct {
+    /* 0x0 */ u8  r;
+    /* 0x1 */ u8  g;
+    /* 0x2 */ u8  b;
+    /* 0x3 */ u8  p;
+    /* 0x4 */ s16 x;   // member: camelCase
+    /* 0x6 */ s16 y;
+} Vertex; // size = 0xC
+
+// Enum type: PascalCase; enum values: SCREAMING_SNAKE_CASE
+typedef enum {
+    COLLISION_TYPE_RIGHT_45_ANGLE     = 0x00,
+    COLLISION_TYPE_LEFT_45_ANGLE      = 0x03,
+    COLLISION_TYPE_FLAT_DROP_THROUGH  = 0x67,
+    COLLISION_TYPE_WATER              = 0x6D,
+} CollisionTypes;
+```
+
+## Placeholder prefixes
+
+When a symbol's purpose is not yet known, use the standard placeholder prefixes. These mark symbols as temporary and make them easy to search for:
+
+| Prefix | Used for | Example |
+|---|---|---|
+| `func_XXXXXXXX` | Functions at unknown addresses | `func_800E414C` |
+| `D_XXXXXXXX` | Data at unknown addresses | `D_800A245C` |
+| `Unk` / `unk` | Unknown struct fields or types | `unk4`, `UnkStruct` |
+
+```c
+// A partially decompiled function — placeholders are fine until purpose is known
+void func_800E414C(void) {
+    RoomTeleport* tele;
+
+    if (!(D_8003C708.flags & FLAG_UNK_40)) {
+        return;
+    }
+    tele = &D_800A245C[D_8003C708.zPriority];
+    D_8003C710 = tele->stageId;
+}
+```
+
+Renaming `func_` and `D_` symbols is an excellent first contribution. You can identify their purpose using a PlayStation 1 debugger or by reading the surrounding code context.
+
+## File naming
+
+All source and header files use `snake_case`:
+
+```
+src/dra/game_handlers.c
+src/dra/save_mgr.c
+include/game.h
+include/entity.h
+```
+
+## Terms to avoid
+
+The following terms have been explicitly rejected for use in this codebase. Using them in names, comments, or documentation introduces confusion with other naming choices or with object-oriented concepts:
+
+| Avoid | Use instead | Context |
+|---|---|---|
+| `AI` | `EntityFoo` state machine | Entity behavior functions |
+| `logic` | `EntityFoo` state machine | Entity behavior functions |
+| `Actor` | `Entity` | Any game object |
+| `Object` | `Entity` | Any game object |
+| `zone` | `stage` | Castle locations |
+| `level` | `stage` | Castle locations |
+| `area` | `stage` or `room` | Castle locations and camera-bounded sections |
+| `map` | `stage` or `room` | Castle locations and camera-bounded sections |

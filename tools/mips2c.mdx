@@ -1,0 +1,146 @@
+---
+title: "Using mips2c to decompile MIPS assembly into C code"
+description: "How to use mips2c (m2c) with m2ctx.py to generate an initial C translation of a MIPS assembly function, and how to clean up the output in SOTN Decomp."
+---
+
+mips2c (known in the repository as **m2c**) reads a MIPS assembly `.s` file and produces a structurally equivalent C function. The output is rarely perfect — the compiler does not know original variable names, types are sometimes guessed wrong, and control flow may need to be restructured — but it removes the tedious work of manually decoding each instruction. You then refine the output until `asm-differ` shows a clean match.
+
+## How m2c fits into the project
+
+The tool lives at `tools/m2c/` (a git submodule) and is invoked via the Python wrapper `tools/m2c/m2c.py`. A second helper script, `tools/m2ctx.py`, preprocesses the relevant C source file and writes a context file (`ctx.c`) that gives m2c type information for structs, typedefs, and external symbols.
+
+The Makefile defines the variables:
+
+```makefile
+M2CTX_APP  := tools/m2ctx.py
+M2CTX      := $(PYTHON) $(M2CTX_APP)
+M2C_APP    := tools/m2c/m2c.py
+M2C        := $(PYTHON) $(M2C_APP)
+M2C_ARGS   := -P 4
+```
+
+## Step-by-step: decompiling a function
+
+<Steps>
+  <Step title="Find the assembly file">
+    After running `make extract`, every undecompiled function has a `.s` file under `asm/<version>/<overlay>/nonmatchings/`. For example:
+
+    ```
+    asm/us/dra/nonmatchings/dra/func_800E2398.s
+    ```
+  </Step>
+
+  <Step title="Generate the context file">
+    m2c needs type information from the project headers and existing C source. Use `m2ctx.py` to produce `ctx.c` from the relevant source file:
+
+    ```bash
+    VERSION=us python3 tools/m2ctx.py src/dra/game_handlers.c
+    ```
+
+    Or via the Makefile target:
+
+    ```bash
+    make context SOURCE=src/dra/game_handlers.c VERSION=us
+    ```
+
+    This runs the C preprocessor over the source file (including all project headers) and writes the expanded output to `ctx.c` in the project root. m2c reads this file so it knows the types of every global and struct that the function references.
+  </Step>
+
+  <Step title="Run m2c on the assembly file">
+    Pass the assembly file along with the context to m2c:
+
+    ```bash
+    python3 tools/m2c/m2c.py -P 4 \
+        --pointer-style left \
+        --knr \
+        --indent-switch-contents \
+        --comment-style oneline \
+        --target mipsel-gcc-c \
+        --context ctx.c \
+        asm/us/dra/nonmatchings/dra/func_800E2398.s
+    ```
+
+    The flags used by `decompile.py` are a good default:
+
+    | Flag | Effect |
+    |------|--------|
+    | `-P 4` | Indent with 4 spaces |
+    | `--pointer-style left` | Write `int* p` instead of `int *p` |
+    | `--knr` | K&R-style function declarations |
+    | `--target mipsel-gcc-c` | Target the MIPS GCC dialect used by the PSX SDK |
+    | `--context ctx.c` | Provide type context from the preprocessed source |
+  </Step>
+
+  <Step title="Use decompile.py for automation">
+    The project ships `tools/decompile.py` which wraps the above steps, optionally injects the result directly into the source file, and can upload to decomp.me:
+
+    ```bash
+    # Decompile and print to stdout
+    python3 tools/decompile.py func_800E2398
+
+    # Decompile and inject into the source file
+    python3 tools/decompile.py func_800E2398 --overlay dra
+
+    # Decompile and upload to decomp.me
+    python3 tools/decompile.py func_800E2398 --upload
+    ```
+
+    Use `--version` to target a build other than the US default:
+
+    ```bash
+    python3 tools/decompile.py func_800E2398 --version pspeu
+    ```
+  </Step>
+</Steps>
+
+## Reading m2c output
+
+Here is what m2c typically produces for a small function:
+
+```c
+/* Decompiled from asm/us/dra/nonmatchings/dra/func_800E2398.s */
+
+/*?*/ void func_800E2398(void) {
+    func_800F4278();
+}
+```
+
+The `/*?*/` prefix on a return type means m2c could not determine the type — `decompile.py` automatically replaces `? func_` with `/*?*/ void func_` as a placeholder. Similarly, unknown data pointers are annotated `/*?*/s32` or `/*?*/u8*`.
+
+A more complex example:
+
+```c
+void func_800E4A14(Entity* self) {
+    s32 temp_v0;
+    s32 phi_v1;
+
+    temp_v0 = self->posX.i.hi - D_80097598;
+    phi_v1 = temp_v0;
+    if (temp_v0 < 0) {
+        phi_v1 = -temp_v0;
+    }
+    self->velocityX = phi_v1 * 0x100;
+}
+```
+
+### Common cleanup tasks
+
+After m2c output, expect to do some or all of the following:
+
+- **Rename temporaries**: `temp_v0`, `phi_v1` are register-spill artifacts. Rename them to meaningful names once you understand the logic.
+- **Fix types**: m2c infers types from usage but can be wrong. Cross-check against struct definitions in `include/`.
+- **Remove redundant variables**: Sometimes m2c introduces a temporary for a value used only once. Inline it.
+- **Simplify control flow**: `phi_` variables often encode a conditional assignment — rewrite with a ternary or simpler `if`.
+- **Match fixed-point arithmetic**: The PSX game uses 12.4 or 16.0 fixed-point values. `0x100` often means `1.0` in 8.8 fixed-point.
+
+<Note>
+  m2c output that compiles cleanly is not the same as output that matches. Always verify with `asm-differ` after making changes. The compiler may generate different instruction sequences depending on how you express the logic in C.
+</Note>
+
+<Tip>
+  [decomp.me](https://decomp.me) is a browser-based sandbox pre-configured with the SOTN compiler. Use `decompile.py --upload` to send a function there and iterate with instant visual diffs without a local toolchain.
+</Tip>
+
+## Further reading
+
+- [mips2c / m2c on GitHub](https://github.com/matt-kempster/m2c) — source code, supported flags, and known limitations

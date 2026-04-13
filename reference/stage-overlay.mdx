@@ -1,0 +1,280 @@
+---
+title: "Stage overlay system: callbacks and room data layout"
+description: "Reference for SOTN Decomp's stage overlay interface: Overlay struct, per-frame callbacks, AbbreviatedOverlay variants, RoomHeader, RoomDef, and the Stages enum."
+keywords: ["overlay", "stage", "Overlay", "AbbreviatedOverlay", "RoomHeader", "RoomDef", "LayerDef", "Stages"]
+---
+
+Symphony of the Night divides the game world into self-contained **stages** — discrete programs that contain all the entity logic, tile data, and room layout for one area of the castle. The engine loads a stage overlay from disc into a fixed RAM region and then communicates with it entirely through a table of function pointers at the start of that memory region. This document describes that interface, how the room and tile systems hang off of it, and how the engine drives the callback loop each frame.
+
+## The `Overlay` struct
+
+Every stage binary begins with an `Overlay` at offset `0x0`. DRA (the main game program) reads this struct to call into stage code. The addresses in the comments are DRA's view of the loaded overlay region (PSX US version).
+
+```c
+typedef struct {
+    /* 8003C774 */ void (*Update)(void);
+    /* 8003C778 */ void (*HitDetection)(void);
+    /* 8003C77C */ void (*UpdateRoomPosition)(void);
+    /* 8003C780 */ void (*InitRoomEntities)(s32 layoutId);
+    /* 8003C784 */ RoomHeader*   rooms;
+    /* 8003C788 */ SpriteParts** spriteBanks;
+    /* 8003C78C */ u_long**      cluts;
+    /* 8003C790 */ void*         objLayoutHorizontal;
+    /* 8003C794 */ RoomDef*      tileLayers;
+    /* 8003C798 */ GfxBank**     gfxBanks;
+    /* 8003C79C */ void (*UpdateStageEntities)(void);
+    /* 8003C7A0 */ u8**          unk2C;   // sprite bank 1
+    /* 8003C7A4 */ u8**          unk30;   // sprite bank 2
+    /* 8003C7A8 */ s32*          unk34;
+    /* 8003C7AC */ s32*          unk38;
+    /* 8003C7B0 */ void (*StageEndCutScene)(void);
+} Overlay;
+```
+
+### Function pointer fields
+
+| Field | Signature | Called when |
+|-------|-----------|-------------|
+| `Update` | `void (void)` | Once per frame during `Play_Default`; drives enemy AI, player state, and all stage-level logic |
+| `HitDetection` | `void (void)` | Once per frame after `Update`; tests entity–entity and entity–tile collisions |
+| `UpdateRoomPosition` | `void (void)` | When the camera changes rooms; updates scroll offsets and background layer positions |
+| `InitRoomEntities` | `void (s32 layoutId)` | When the player enters a new room; reads `objLayoutHorizontal` and spawns entities from the layout array |
+| `UpdateStageEntities` | `void (void)` | Once per frame after hit detection; handles any additional entity processing the stage requires beyond `Update` |
+| `StageEndCutScene` | `void (void)` | Triggered at stage exit or boss defeat; plays an area-specific ending cutscene |
+
+### Data pointer fields
+
+| Field | Type | Purpose |
+|-------|------|---------|
+| `rooms` | `RoomHeader*` | Array of room definitions; indexed by room ID |
+| `spriteBanks` | `SpriteParts**` | Array of pointers to sprite part arrays for object animation |
+| `cluts` | `u_long**` | Array of colour lookup tables for palette-animated sprites |
+| `objLayoutHorizontal` | `void*` | Packed entity layout data used by `InitRoomEntities` |
+| `tileLayers` | `RoomDef*` | Array of foreground/background tile layer pairs |
+| `gfxBanks` | `GfxBank**` | Array of graphics banks (4 bpp, 8 bpp, compressed) |
+
+<Note>
+DRA does not call `StageEndCutScene` for every stage. It tracks which stages have valid trailing pointers (`unk2C`, `unk30`, `unk34`, `unk38`, `StageEndCutScene`) and skips them for stages that use an `AbbreviatedOverlay` layout.
+</Note>
+
+## Abbreviated overlay variants
+
+Some stages omit the trailing fields of the full `Overlay` because they have no cutscene and no extra sprite banks. DRA knows which stages use which variant.
+
+### `AbbreviatedOverlay`
+
+The most common short form. Identical to `Overlay` up to and including `UpdateStageEntities`; the five trailing pointers are absent.
+
+```c
+typedef struct {
+    /* 8003C774 */ void (*Update)(void);
+    /* 8003C778 */ void (*HitDetection)(void);
+    /* 8003C77C */ void (*UpdateRoomPosition)(void);
+    /* 8003C780 */ void (*InitRoomEntities)(s32 layoutId);
+    /* 8003C784 */ RoomHeader*   rooms;
+    /* 8003C788 */ SpriteParts** spriteBanks;
+    /* 8003C78C */ u_long**      cluts;
+    /* 8003C790 */ void*         objLayoutHorizontal;
+    /* 8003C794 */ RoomDef*      tileLayers;
+    /* 8003C798 */ GfxBank**     gfxBanks;
+    /* 8003C79C */ void (*UpdateStageEntities)(void);
+} AbbreviatedOverlay;
+```
+
+### `AbbreviatedOverlay2`
+
+Extends `AbbreviatedOverlay` with two extra sprite bank pointers but still omits the cutscene handler and the `unk34`/`unk38` pointers.
+
+```c
+typedef struct {
+    void (*Update)(void);
+    void (*HitDetection)(void);
+    void (*UpdateRoomPosition)(void);
+    void (*InitRoomEntities)(s32 layoutId);
+    RoomHeader*   rooms;
+    SpriteParts** spriteBanks;
+    u_long**      cluts;
+    void*         objLayoutHorizontal;
+    RoomDef*      tileLayers;
+    GfxBank**     gfxBanks;
+    void (*UpdateStageEntities)(void);
+    /* 8003C7A0 */ u8** unk2C;   // sprite bank 1
+    /* 8003C7A4 */ u8** unk30;   // sprite bank 2
+} AbbreviatedOverlay2;
+```
+
+## Room and layer data structures
+
+### `RoomHeader`
+
+Defines the bounding tile coordinates of one room and which tile and object data to load for it.
+
+```c
+typedef struct {
+    /* 0x0 */ u8 left;
+    /* 0x1 */ u8 top;
+    /* 0x2 */ u8 right;
+    /* 0x3 */ u8 bottom;
+    /* 0x4 */ RoomLoadDef load;
+} RoomHeader; // size = 0x8
+```
+
+```c
+typedef struct {
+    /* 0x0 */ u8 tileLayoutId;
+    /* 0x1 */ u8 tilesetId;
+    /* 0x2 */ u8 objGfxId;
+    /* 0x3 */ u8 objLayoutId;
+} RoomLoadDef; // size = 0x4
+```
+
+`left`, `top`, `right`, `bottom` are tile-unit coordinates within the stage grid. When the player's position crosses a room boundary, `InitRoomEntities` is called with the new room's `load.objLayoutId`.
+
+### `RoomDef`
+
+Points to the foreground and background tile layers for a room.
+
+```c
+typedef struct {
+    LayerDef* fg;
+    LayerDef* bg;
+} RoomDef;
+```
+
+### `LayerDef`
+
+Describes one tile layer: its layout data, tile definitions, draw priority, and flags.
+
+```c
+typedef struct {
+    /* 0x00 */ u16*           layout;    // packed tile index array
+    /* 0x04 */ TileDefinition* tileDef;  // graphics and collision pages
+    /* 0x08 */ LayoutRect      rect;     // visible region in tile units
+    /* 0x0C */ u16             zPriority;
+    /* 0x0E */ u16             flags;
+} LayerDef; // size = 0x10
+```
+
+`TileDefinition` groups the four data pages needed to render a tile set:
+
+```c
+typedef struct {
+    /* 0x00 */ u8* gfxPage;
+    /* 0x04 */ u8* gfxIndex;
+    /* 0x08 */ u8* clut;
+    /* 0x0C */ u8* collision;
+} TileDefinition; // size = 0x10
+```
+
+### `LayoutEntity`
+
+Each entity spawn point in a room is described by a `LayoutEntity` entry in the `objLayoutHorizontal` array:
+
+```c
+typedef struct {
+    /* 0x0 */ u16 posX;
+    /* 0x2 */ u16 posY;
+    /* 0x4 */ u16 entityId;
+    /* 0x6 */ u16 entityRoomIndex;
+    /* 0x8 */ u16 params;
+} LayoutEntity; // size = 0xA
+```
+
+`InitRoomEntities` iterates this array, finds a free entity slot, and calls the entity's init function with the `params` value packed from the layout.
+
+## The overlay load sequence
+
+The engine follows a multi-step load sequence defined in the `GameSteps` / `Play_*` enum before the overlay is usable:
+
+```
+Play_Reset          ← clear gameplay memory
+Play_Init           ← reinitialise stage resources
+Play_PrepareDemo    ← (demo playback only) set RNG seed
+Play_LoadStageChr   ← load graphics for stages without a CD room
+Play_WaitStageChr   ← wait for graphics DMA
+Play_LoadStageSfx   ← load stage-specific sound effects
+Play_WaitStageSfx   ← wait for SFX DMA
+Play_LoadStagePrg   ← read overlay binary from disc into STAGE_PRG_PTR
+Play_WaitStagePrg   ← wait for CD read
+Play_Default        ← begin calling Update / HitDetection each frame
+```
+
+<Tip>
+The fixed load address is `STAGE_PRG_PTR` (`0x80180000` on PSX US). All absolute pointer values inside an overlay binary are pre-linked to this address. This is why you see `0x8003C774` for the `Update` field — that is DRA's mirror of the overlay's function table.
+</Tip>
+
+## The per-frame callback order
+
+During `Play_Default`, DRA drives the overlay through its callbacks in this order every frame:
+
+1. **`Update()`** — all entity `pfnUpdate` callbacks fire, player input is processed, game state advances.
+2. **`HitDetection()`** — collisions between entities and between entities and tiles are resolved; `hitFlags` and `FLAG_DEAD` are set as needed.
+3. **`UpdateRoomPosition()`** — called only when the camera has moved; scrolls background layers and adjusts entity positions.
+4. **`UpdateStageEntities()`** — stage-level housekeeping that cannot run inside `Update` (e.g., manipulating the primitive list after the draw call).
+
+## The `Stages` enum
+
+Stage IDs are defined in `include/game.h`. Normal castle stages occupy `0x00`–`0x1F`; inverted castle counterparts set bit `0x20` on top of the normal ID.
+
+```c
+#define STAGE_INVERTEDCASTLE_FLAG 0x20
+
+typedef enum {
+    STAGE_NO0 = 0x00,   // Marble Gallery
+    STAGE_NO1 = 0x01,   // Outer Wall
+    STAGE_LIB = 0x02,   // Long Library
+    STAGE_CAT = 0x03,   // Catacombs
+    STAGE_NO2 = 0x04,   // Olrox's Quarters
+    STAGE_CHI = 0x05,   // Abandoned Mine
+    STAGE_DAI = 0x06,   // Royal Chapel
+    STAGE_NP3 = 0x07,   // Entrance
+    STAGE_CEN = 0x08,   // Center
+    STAGE_NO4 = 0x09,   // Underground Caverns
+    STAGE_ARE = 0x0A,   // Colosseum
+    STAGE_TOP = 0x0B,   // Castle Keep
+    STAGE_NZ0 = 0x0C,   // Alchemy Laboratory
+    STAGE_NZ1 = 0x0D,   // Clock Tower
+    STAGE_WRP = 0x0E,   // Warp Room
+    STAGE_ST0 = 0x1F,   // Final Stage: Bloodlines
+    // Inverted castle (normal ID | 0x20):
+    STAGE_RNO0 = 0x20,  // Black Marble Gallery
+    STAGE_RNO1 = 0x21,  // Reverse Outer Wall
+    STAGE_RLIB = 0x22,  // Forbidden Library
+    // ... and so on
+    STAGE_SEL  = 0x45,  // Title screen / character select
+    STAGE_ENDING = 0xFE,
+    STAGE_MEMORYCARD = 0xFF,
+} Stages;
+```
+
+<CardGroup cols={2}>
+  <Card title="Normal castle" icon="castle">
+    IDs `0x00`–`0x1F`. These stages are loaded in the first playthrough. `STAGE_NO0` (Marble Gallery) and `STAGE_NZ0` (Alchemy Laboratory) are among the first stages encountered after the prologue.
+  </Card>
+  <Card title="Inverted castle" icon="rotate-180">
+    IDs `0x20`–`0x3E`. Constructed by OR-ing `STAGE_INVERTEDCASTLE_FLAG` (`0x20`) onto the matching normal stage ID. The engine uses `STAGE_INVERTEDCASTLE_MASK` (`0x1F`) to extract the base ID.
+  </Card>
+  <Card title="Boss rush stages" icon="skull">
+    `STAGE_BO0`–`STAGE_BO7` (`0x1E`–`0x16`) and `STAGE_RBO0`–`STAGE_RBO8` are short overlays that contain a single boss fight with no room traversal.
+  </Card>
+  <Card title="Special stages" icon="star">
+    `STAGE_SEL` (`0x45`) is the character select screen; `STAGE_MAD` (`0x40`) is the Nightmare sequence; `STAGE_MEMORYCARD` (`0xFF`) handles the save/load flow.
+  </Card>
+</CardGroup>
+
+## How the `GameApi` extends the overlay
+
+In addition to the `Overlay` table, DRA exposes a much larger `GameApi` struct that overlays can use to call back into engine functions (allocating primitives, playing SFX, dealing damage, etc.). The overlay accesses these via the global `g_api` pointer set by DRA before calling `Update`. Key entries include:
+
+| Field | Type | Purpose |
+|-------|------|---------|
+| `FreePrimitives` | `void (*)(s32)` | Return primitives to the free pool |
+| `AllocPrimitives` | `s16 (*)(PrimitiveType, s32)` | Allocate a chain of primitives |
+| `CheckCollision` | `void (*)(s32 x, s32 y, Collider*, s32)` | Query tile collision at a world position |
+| `GetFreeEntity` | `Entity* (*)(s16 start, s16 end)` | Find a free entity slot in a range |
+| `DealDamage` | `u16 (*)(Entity* enemy, Entity* attacker)` | Apply damage and calculate result |
+| `PlaySfx` | `void (*)(s32 sfxId)` | Play a sound effect |
+| `SetFadeMode` | `void (*)(FadeModes)` | Trigger a screen fade |
+| `CreateEntFactoryFromEntity` | `Entity* (*)(Entity*, u32, s32)` | Schedule batch entity spawning |
+| `enemyDefs` | `EnemyDef*` | Pointer to the full enemy definition table |
+| `equipDefs` | `Equipment*` | Pointer to the full equipment definition table |

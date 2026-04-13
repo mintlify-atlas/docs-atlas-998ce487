@@ -1,0 +1,193 @@
+---
+title: "Achieving a byte-for-byte identical matching build"
+description: "How to verify your decompiled C compiles identically to the original binary, use asm-differ, and handle fakes and bugs in the original code."
+keywords: ["matching", "asm-differ", "shasum", "objdump", "fake", "bug", "mips", "binary identical"]
+---
+
+A matching build means that every compiled object file in the project produces a binary that is byte-for-byte identical to the corresponding section of the original game. This is the core requirement for every function submitted to the project. This page explains what causes a mismatch, how to diagnose one, and how to mark special cases in the source.
+
+## What "matching" means in practice
+
+When you compile a C file, the MIPS compiler produces object code. That object code, linked at the same addresses as the original binary, must produce identical bytes. A single differing byte — caused by a wrong type, a reordered calculation, or a missing cast — is a non-match.
+
+There are two levels at which you can verify a match:
+
+**Function-level** — Use asm-differ to compare the compiled assembly of a single function against the original binary. This is the most common check during active work.
+
+**Binary-level** — After a full build, compare the checksum of the built binary against the original extracted binary to confirm the entire overlay matches.
+
+```bash
+# Compare checksums after a full build (us version)
+shasum build/us/DRA.BIN disks/us/DRA.BIN
+```
+
+Both lines should print the same hash. If they differ, at least one function in the overlay still has a mismatch.
+
+## Using asm-differ
+
+[asm-differ](https://github.com/simonlindholm/asm-differ) is the primary tool for checking individual functions. Run it from the project root:
+
+```bash
+python3 tools/asm-differ/diff.py -mwo --overlay dra InitializePads
+```
+
+The flags used in normal workflow:
+
+| Flag | Effect |
+|---|---|
+| `-m` | Show a minimal diff (only changed lines) |
+| `-w` | Watch mode — recompile and re-diff on file save |
+| `-o` | Show register contents in the diff output |
+| `--overlay` | Specify the overlay (e.g., `dra`, `no0`, `ric`) |
+
+A matching function produces no colored output. Non-matching lines are shown in color: the original binary's instructions on the left, your compiled output on the right.
+
+```
+InitializePads:
+  lw      gp, 0x0(sp)      lw      gp, 0x0(sp)
+  addiu   a0, zero, 0      addiu   a0, zero, 0
+  jal     PadInit          jal     PadInit      ✓
+- addiu   a0, zero, 0      addiu   a1, zero, 2  ✗ wrong register
+```
+
+### Common causes of non-matching output
+
+<AccordionGroup>
+  <Accordion title="Wrong integer types">
+    The MIPS compiler generates different sign-extension instructions for `s32` versus `u32`, and for `s16` versus `u16`. Using `int` instead of `s32`, or `unsigned` instead of `u32`, can cause an otherwise correct function to emit different instructions.
+
+    ```c
+    // Non-matching: wrong type causes different sign-extension
+    int i = 0;
+
+    // Matching: use project types
+    s32 i = 0;
+    ```
+  </Accordion>
+  <Accordion title="Missing or extra casts">
+    Implicit integer promotion rules in C89 sometimes behave differently from what mips2c infers. An explicit cast to `s32` or `u32` at the right place can flip a function from non-matching to matching.
+
+    ```c
+    // Non-matching: implicit promotion to int
+    u16 result = valueA + valueB;
+
+    // Matching: explicit cast matches compiler behavior
+    u16 result = (u16)(valueA + valueB);
+    ```
+  </Accordion>
+  <Accordion title="Struct field alignment and padding">
+    If a struct definition uses the wrong field order or missing padding, memory accesses will use different offsets than the original binary. The `game.h` and `entity.h` headers include offset comments (e.g., `/* 0x4 */`) that document the expected layout.
+
+    ```c
+    typedef struct {
+        /* 0x0 */ s16 posX;
+        /* 0x2 */ s16 posY;
+        /* 0x4 */ u8  step;   // wrong: real field at 0x4 is a u16
+        /* 0x5 */ u8  pad;
+    } MyStruct;
+    ```
+  </Accordion>
+  <Accordion title="Wrong calling convention for function pointers">
+    Functions stored in data tables and called through function pointers must have signatures that exactly match the original. A missing argument or a wrong return type changes the generated call sequence.
+  </Accordion>
+  <Accordion title="Data alignment differences">
+    Data objects in the binary must appear at the same alignment as in the original. Global arrays of `u16` must be 2-byte aligned; global arrays of `s32` must be 4-byte aligned. Incorrect alignment shifts subsequent symbols and breaks the entire overlay match.
+  </Accordion>
+</AccordionGroup>
+
+## FAKE comments
+
+A **fake** is C code that compiles to the correct binary output but is not the original source logic. This happens when the compiler treats two different C expressions identically. Fakes are acceptable when no cleaner equivalent exists, but they must be documented.
+
+Mark a fake with `// !FAKE:` immediately above or beside the suspicious code:
+
+```c
+// From src/dra/5D5BC.c — permuter-generated match for a switch fallthrough
+switch (i) {
+default:
+case 0:
+    // !FAKE, permuter found it. Whatever I guess. Matches on all versions.
+    if (!i) {
+    }
+case 1:
+case 2:
+case 3:
+    UpdateStatBuff(i);
+    break;
+}
+```
+
+And from `include/game.h`, a fake struct is documented at the type level:
+
+```c
+// This structure is identical to Vertex but it is used for a FAKE! match.
+// The fields are shifted compared to Vertex but they are not supposed to.
+typedef struct {
+    s16 x;
+    s16 y;
+    u8 u;
+    u8 v;
+    u16 param;
+    u8 r;
+    u8 g;
+    u8 b;
+    u8 p;
+} VertexFake; // size = 0xC
+```
+
+<Warning>
+  Never remove a `// !FAKE:` comment without replacing the fake with a
+  non-fake equivalent that still matches. Removing it without a replacement
+  will break the build.
+</Warning>
+
+## Bug comments
+
+The original SOTN source code contains real bugs — memory writes to the wrong field, missing iterator increments, unreachable branches. When you find one, preserve it exactly as-is in the C code (removing it would break the match) and document it with `//! @bug`:
+
+```c
+void func_80127CC8(Entity* self) {
+    if (PLAYER.step != Player_SpellHellfire) {
+        // @bug Should be DestroyEntity(self)
+        DestroyEntity();
+        return;
+    }
+    // ...
+}
+```
+
+And from `src/weapon/w_011.c`:
+
+```c
+// @bug: Writing to prim->b3 twice
+prim->b3 = brightness;
+prim->b3 = brightness;
+```
+
+Bug comments serve two purposes: they explain why the code looks wrong, and they prevent future contributors from "fixing" the bug and breaking the match.
+
+## Verifying a full overlay
+
+Once all functions in an overlay are matched, a clean build should produce an identical binary. Run the build for the US version:
+
+```bash
+make VERSION=us
+```
+
+Then compare with `shasum` (macOS/Linux) or `certutil -hashfile` (Windows):
+
+```bash
+shasum build/us/DRA.BIN disks/us/DRA.BIN
+```
+
+You can also inspect specific sections with `objdump` to pinpoint which function is still causing a difference:
+
+```bash
+mipsel-linux-gnu-objdump -d build/us/DRA.BIN | grep -A 20 "<func_800E414C>"
+```
+
+<Tip>
+  If the binary-level check fails after all functions appear to match individually,
+  the mismatch is often in data — a table defined with the wrong size, type, or
+  alignment rather than in a function body.
+</Tip>

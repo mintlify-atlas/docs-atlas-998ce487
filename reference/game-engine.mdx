@@ -1,0 +1,442 @@
+---
+title: "Game engine: core structs, enums, and state machine"
+description: "SOTN Decomp engine reference: PlayerStatus, GameState, GpuBuffer, Elements, PlayerPad, Equipment, RelicIds, SpellIds, SaveData, and the DRA game state machine."
+keywords: ["GameState", "PlayerStatus", "GpuBuffer", "Elements", "PlayerPad", "Equipment", "SaveData", "RelicIds", "SpellIds", "GameEngineStep"]
+---
+
+The core game engine in Symphony of the Night is housed in the `DRA` overlay — a permanently-resident program that manages the game loop, GPU rendering, save data, the player, and the interface between the main engine and individual stage overlays. This page documents the key structs and enums used throughout that system.
+
+## Game state machine
+
+DRA's top-level loop is driven by a `GameState` enum. Each state corresponds to a major mode of the game, and transitions are made by calling `SetGameState(GameState gameState)`.
+
+```c
+typedef enum {
+    Game_Init,          // 0 — one-time startup initialisation
+    Game_Title,         // 1 — title screen
+    Game_Play,          // 2 — in-game; the main gameplay state
+    Game_GameOver,      // 3 — game over sequence
+    Game_NowLoading,    // 4 — "Now Loading" screen
+    Game_VideoPlayback, // 5 — FMV playback
+    Game_Unk6,          // 6 — unknown
+    Game_PrologueEnd,   // 7 — end of the Richter prologue
+    Game_MainMenu,      // 8 — main menu / character select
+    Game_Ending,        // 9 — ending sequence
+    Game_Boot,          // 10 — boot sequence
+    Game_99 = 99,       // debug / special
+} GameState;
+```
+
+Within `Game_Play`, a secondary step enum (`GameSteps` / `Play_*`) drives the stage loading pipeline:
+
+| Step | Name | Description |
+|------|------|-------------|
+| 0 | `Play_Reset` | Clean up and reset all gameplay memory |
+| 1 | `Play_Init` | Re-initialise stage-specific resources |
+| 3 | `Play_Default` | Normal gameplay — calls overlay callbacks every frame |
+| 4 | `Play_PrepareNextStage` | Release resources from the outgoing stage |
+| 5–6 | `Play_LoadStageChr` / `Play_WaitStageChr` | Load and wait for stage graphics |
+| 7–8 | `Play_LoadStageSfx` / `Play_WaitStageSfx` | Load and wait for SFX data |
+| 9–10 | `Play_LoadStagePrg` / `Play_WaitStagePrg` | Load and wait for the stage overlay binary |
+
+## `GameEngineStep` enum
+
+Controls the top-level operational mode of the engine's render/update pipeline:
+
+```c
+typedef enum {
+    Engine_Init   = 0,   // initialise engine state
+    Engine_Normal = 1,   // normal in-game operation
+    Engine_Menu   = 2,   // menu is open
+    Engine_3      = 3,
+    Engine_5      = 5,
+    Engine_10     = 10,
+    Engine_Map    = 20,  // map screen open
+    Engine_0x70   = 0x70,
+} GameEngineStep;
+```
+
+## `PlayerStatus` struct
+
+The canonical save-state record for the active character. This struct is serialised directly to the memory card via `SaveData`.
+
+```c
+typedef struct {
+    /* 80097964 */ u8  relics[30];           // relic state: 0=disabled, 1=found, 2=active
+    /* 80097982 */ u8  spells[NUM_SPELLS];   // known/equipped spells
+    /* 8009798A */ u8  equipHandCount[169];  // quantity of each hand equipment item
+    /* 80097A33 */ u8  equipBodyCount[90];   // quantity of each body equipment item
+    /* 80097A8D */ u8  equipHandOrder[169];  // sort order for hand equipment
+    /* 80097B36 */ u8  equipBodyOrder[90];   // sort order for body equipment
+    /* 80097B90 */ char saveName[12];        // player-entered save name
+    /* 80097B9C */ u32 spellsLearnt;         // bitmask of learnt spells
+    /* 80097BA0 */ s32 hp;                   // current HP
+    /* 80097BA4 */ s32 hpMax;                // maximum HP
+    /* 80097BA8 */ s32 hearts;               // current hearts
+    /* 80097BAC */ s32 heartsMax;            // maximum hearts
+    /* 80097BB0 */ s32 mp;                   // current MP
+    /* 80097BB4 */ s32 mpMax;                // maximum MP
+    /* 80097BB8 */ s32 statsBase[4];         // base STR/CON/INT/LCK
+    /* 80097BC8 */ s32 statsEquip[4];        // equipment bonuses
+    /* 80097BD8 */ s32 statsTotal[4];        // final totals
+    /* 80097BE8 */ u32 level;
+    /* 80097BEC */ u32 exp;
+    /* 80097BF0 */ s32 gold;
+    /* 80097BF4 */ s32 killCount;
+    /* 80097BFC */ u32 subWeapon;            // equipped sub-weapon ID
+    /* 80097C00 */ u32 equipment[2];         // equipped hand items
+    /* 80097C00 */ u32 wornEquipment[5];     // all currently worn equipment
+    /* 80097C1C */ u32 attackHands[2];       // right hand, left hand attack values
+    /* 80097C24 */ s32 defenseEquip;         // total defence from equipment
+    /* 80097C28 */ u16 elementsWeakTo;
+    /* 80097C2A */ u16 elementsResist;
+    /* 80097C2C */ u16 elementsImmune;
+    /* 80097C2E */ u16 elementsAbsorb;
+    /* 80097C30 */ s32 timerHours;
+    /* 80097C34 */ s32 timerMinutes;
+    /* 80097C38 */ s32 timerSeconds;
+    /* 80097C3C */ s32 timerFrames;
+    /* 80097C44 */ FamiliarStats statsFamiliars[NUM_FAMILIARS];
+} PlayerStatus; /* size=0x334 */
+```
+
+The `statsBase[4]` / `statsEquip[4]` / `statsTotal[4]` arrays correspond to `STAT_STR`, `STAT_CON`, `STAT_INT`, `STAT_LCK` in that order (see the `Stats` enum in `game.h`).
+
+## `GpuBuffer` struct
+
+The double-buffered GPU packet area. DRA alternates between two `GpuBuffer` instances each frame. Each buffer pre-allocates memory for all GPU primitive types.
+
+```c
+typedef struct GpuBuffer {
+    /* 0x00000 */ struct GpuBuffer* next;               // next chained buffer
+    /* 0x00004 */ DRAWENV  draw;                        // drawing environment
+    /* 0x0005C */ DISPENV  disp;                        // display environment
+    /* 0x00074 */ DR_ENV   env[16];                     // packed draw environments
+    /* 0x00474 */ OT_TYPE  ot[0x200];                   // ordering table
+    /* 0x03C74 */ POLY_GT4 polyGT4[0x300];              // textured quads
+    /* 0x0D874 */ POLY_G4  polyG4[0x100];               // untextured quads
+    /* 0x0FC74 */ POLY_GT3 polyGT3[0x30];               // textured triangles
+    /* 0x103F4 */ LINE_G2  lineG2[0x100];               // lines
+    /* 0x117F4 */ SPRT_16  sprite16[0x280];             // tile-map sprites
+    /* 0x13FF4 */ TILE     tiles[0x100];                // square sprites
+    /* 0x14FF4 */ SPRT     sprite[0x200];               // dynamic-size sprites
+} GpuBuffer; // size = 0x177F4
+```
+
+<Note>
+The ordering table (`ot`) has 512 entries (`0x200`). Primitives are linked into the OT by Z-priority (`entity->zPriority`) before each `DrawSync` call. Lower Z values draw in front.
+</Note>
+
+## Key enums
+
+### `Elements`
+
+Used by equipment attack/defence values, entity `attackElement` fields, and enemy weakness/resistance bitmasks. Multiple flags can be OR'd together.
+
+```c
+typedef enum Elements {
+    ELEMENT_NONE    = 0,
+    ELEMENT_HIT     = 0x20,      // physical (blunt)
+    ELEMENT_CUT     = 0x40,      // physical (slashing)
+    ELEMENT_POISON  = 0x80,
+    ELEMENT_CURSE   = 0x100,
+    ELEMENT_STONE   = 0x200,
+    ELEMENT_WATER   = 0x400,
+    ELEMENT_DARK    = 0x800,
+    ELEMENT_HOLY    = 0x1000,
+    ELEMENT_ICE     = 0x2000,
+    ELEMENT_THUNDER = 0x4000,
+    ELEMENT_FIRE    = 0x8000,
+    ELEMENT_ALL     = ELEMENT_FIRE | ELEMENT_THUNDER | ELEMENT_ICE |
+                      ELEMENT_HOLY | ELEMENT_DARK | ELEMENT_WATER |
+                      ELEMENT_STONE | ELEMENT_CURSE | ELEMENT_POISON |
+                      ELEMENT_CUT | ELEMENT_HIT,
+} Elements;
+```
+
+### `PlayerStateStatus`
+
+Bitmask for `g_Player.status`. Multiple flags can be active at once (e.g., the player can be poisoned and cursed simultaneously).
+
+| Value | Name | Meaning |
+|-------|------|---------|
+| `0x1` | `PLAYER_STATUS_BAT_FORM` | In bat transformation |
+| `0x2` | `PLAYER_STATUS_MIST_FORM` | In mist transformation |
+| `0x4` | `PLAYER_STATUS_WOLF_FORM` | In wolf transformation |
+| `0x7` | `PLAYER_STATUS_TRANSFORM` | Any transformation active |
+| `0x20` | `PLAYER_STATUS_CROUCH` | Player is crouching |
+| `0x80` | `PLAYER_STATUS_STONE` | Petrified |
+| `0x100` | `PLAYER_STATUS_INVINCIBLE` | Invincibility frames active |
+| `0x800` | `PLAYER_STATUS_SUBWPN` | Sub-weapon thrown/active |
+| `0x1000` | `PLAYER_STATUS_SPELLCAST` | Casting a spell |
+| `0x4000` | `PLAYER_STATUS_POISON` | Poisoned |
+| `0x8000` | `PLAYER_STATUS_CURSE` | Cursed |
+| `0x40000` | `PLAYER_STATUS_DEAD` | Player is dead |
+| `0x1000000` | `PLAYER_STATUS_AXEARMOR` | Wearing Axe Armor |
+
+### `DrawMode`
+
+Controls how individual primitives are processed by the drawing pipeline. Set on `Primitive` structs, not on entities directly.
+
+| Value | Name | Description |
+|-------|------|-------------|
+| `0x00` | `DRAW_DEFAULT` | Plain rendering |
+| `0x01` | `DRAW_TRANSP` | Semi-transparent |
+| `0x04` | `DRAW_COLORS` | Use colour blending |
+| `0x08` | `DRAW_HIDE` | Do not render |
+| `0x10` | `DRAW_TPAGE` | Use custom texture page |
+| `0x80` | `DRAW_MENU` | Render only when the menu bit is set |
+| `0x2000` | `DRAW_ABSPOS` | Absolute coordinates (used with `DRAW_MENU`) |
+
+### `BlendModes`
+
+Controls how a primitive composites onto the framebuffer.
+
+| Value | Name | Description |
+|-------|------|-------------|
+| `0x00` | `BLEND_NO` | Fully opaque |
+| `0x10` | `BLEND_TRANSP` | 50% opacity |
+| `0x20` | `BLEND_ADD` | Additive blending (implies `BLEND_TRANSP`) |
+| `0x40` | `BLEND_SUB` | Subtractive blending (implies `BLEND_TRANSP`) |
+| `0x60` | `BLEND_QUARTER` | 25% opacity (implies `BLEND_TRANSP`) |
+
+## `PlayerPad` enum — button mappings
+
+The bit values for controller buttons differ between PSX and PSP. The enum is defined conditionally in `game.h`.
+
+<AccordionGroup>
+  <Accordion title="PSX button values">
+    ```c
+    PAD_L2       = 0x0001
+    PAD_R2       = 0x0002
+    PAD_L1       = 0x0004
+    PAD_R1       = 0x0008
+    PAD_TRIANGLE = 0x0010
+    PAD_CIRCLE   = 0x0020
+    PAD_CROSS    = 0x0040
+    PAD_SQUARE   = 0x0080
+    PAD_SELECT   = 0x0100
+    PAD_L3       = 0x0200
+    PAD_R3       = 0x0400
+    PAD_START    = 0x0800
+    PAD_UP       = 0x1000
+    PAD_RIGHT    = 0x2000
+    PAD_DOWN     = 0x4000
+    PAD_LEFT     = 0x8000
+    // Transformation shortcuts:
+    PAD_BAT      = PAD_R1      // bat form
+    PAD_MIST     = PAD_L1      // mist form
+    PAD_WOLF     = PAD_R2      // wolf form
+    ```
+  </Accordion>
+  <Accordion title="PSP button values">
+    ```c
+    PAD_L2       = 0x0002
+    PAD_R2       = 0x0400
+    PAD_L1       = 0x0100
+    PAD_R1       = 0x0200
+    PAD_TRIANGLE = 0x1000
+    PAD_CIRCLE   = 0x2000
+    PAD_CROSS    = 0x4000
+    PAD_SQUARE   = 0x8000
+    PAD_SELECT   = 0x0001
+    PAD_START    = 0x0008
+    PAD_UP       = 0x0010
+    PAD_RIGHT    = 0x0020
+    PAD_DOWN     = 0x0040
+    PAD_LEFT     = 0x0080
+    // PSP has no L3/R3; both are 0x0000
+    PAD_BAT      = PAD_R1
+    PAD_MIST     = PAD_L1 | PAD_R1
+    PAD_WOLF     = PAD_L1
+    ```
+  </Accordion>
+</AccordionGroup>
+
+<Warning>
+Always use the named constants (`PAD_CROSS`, `PAD_UP`, etc.) rather than raw hex values. The bit positions are incompatible between PSX and PSP builds and will silently produce wrong behaviour if hardcoded.
+</Warning>
+
+## Equipment system structs
+
+### `Equipment`
+
+Defines hand-slot items (weapons, throwables, food, consumables). Table lives at `g_EquipDefs` in DRA.
+
+```c
+typedef struct {
+    /* 0x00 */ const char* name;
+    /* 0x04 */ const char* description;
+    /* 0x08 */ s16 attack;
+    /* 0x0A */ s16 defense;
+    /* 0x0C */ u16 element;          // see Elements
+    /* 0x0E */ u8  itemCategory;     // see ItemCategory
+    /* 0x0F */ u8  weaponId;
+    /* 0x10 */ u8  palette;
+    /* 0x12 */ u8  playerAnim;
+    /* 0x15 */ u8  lockDuration;     // frames the weapon locks player movement
+    /* 0x16 */ u8  chainLimit;       // max simultaneous entities
+    /* 0x18 */ u8  specialMove;
+    /* 0x19 */ u8  isConsumable;
+    /* 0x1A */ u8  enemyInvincibilityFrames;
+    /* 0x1C */ u32 comboSub;         // combo input for sub attack
+    /* 0x20 */ u32 comboMain;        // combo input for main attack
+    /* 0x24 */ u16 mpUsage;
+    /* 0x26 */ u16 stunFrames;
+    /* 0x28 */ u16 hitType;
+    /* 0x2A */ u16 hitEffect;
+    /* 0x2C */ u16 icon;
+    /* 0x30 */ u16 criticalRate;
+} Equipment; /* size=0x32 */
+```
+
+### `Accessory`
+
+Defines body-slot items (armour, helms, capes, rings). Table lives at `g_AccessoryDefs`.
+
+```c
+typedef struct {
+    /* 0x00 */ const char* name;
+    /* 0x04 */ const char* description;
+    /* 0x08 */ s16 attBonus;
+    /* 0x0A */ s16 defBonus;
+    /* 0x0C */ u8  statsBonus[4];    // STR, CON, INT, LCK bonuses
+    /* 0x10 */ u16 weakToElements;
+    /* 0x12 */ u16 resistElements;
+    /* 0x14 */ u16 immuneElements;
+    /* 0x16 */ u16 absorbElements;
+    /* 0x18 */ u16 icon;
+    /* 0x1A */ u16 iconPalette;
+    /* 0x1C */ u16 equipType;        // see EquipKind
+} Accessory; /* size=0x1E */
+```
+
+### `SubweaponDef`
+
+Defines sub-weapon behaviour. Table lives at `g_SubwpnDefs`.
+
+```c
+typedef struct {
+    /* 0x00 */ s16 attack;
+    /* 0x02 */ s16 heartCost;
+    /* 0x04 */ u16 attackElement;
+    /* 0x06 */ u8  chainLimit;           // max simultaneous instances
+    /* 0x07 */ u8  nFramesInvincibility;
+    /* 0x08 */ u16 stunFrames;
+    /* 0x0A */ u8  anim;
+    /* 0x0B */ u8  blueprintNum;         // entity factory blueprint index
+    /* 0x0C */ u16 hitboxState;
+    /* 0x0E */ u16 hitEffect;
+    /* 0x10 */ u8  crashId;             // ID for the crash variant
+    /* 0x12 */ u16 entityRoomIndex;
+} SubweaponDef; /* size=0x14 */
+```
+
+## `RelicIds` enum
+
+```c
+typedef enum {
+    RELIC_SOUL_OF_BAT,       // 0 — enables bat form
+    RELIC_FIRE_OF_BAT,       // 1 — bat fireball attack
+    RELIC_ECHO_OF_BAT,       // 2 — bat echo sonar
+    RELIC_FORCE_OF_ECHO,     // 3 — echo damages enemies
+    RELIC_SOUL_OF_WOLF,      // 4 — enables wolf form
+    RELIC_POWER_OF_WOLF,     // 5 — wolf power attack
+    RELIC_SKILL_OF_WOLF,     // 6 — wolf skill attack
+    RELIC_FORM_OF_MIST,      // 7 — enables mist form
+    RELIC_POWER_OF_MIST,     // 8 — mist damage aura
+    RELIC_GAS_CLOUD,         // 9 — poison mist
+    RELIC_CUBE_OF_ZOE,       // 10 — items float to player
+    RELIC_SPIRIT_ORB,        // 11 — see spirits on map
+    RELIC_GRAVITY_BOOTS,     // 12 — high jump
+    RELIC_LEAP_STONE,        // 13 — double jump
+    RELIC_HOLY_SYMBOL,       // 14 — breathe underwater
+    RELIC_FAERIE_SCROLL,     // 15 — identify items
+    RELIC_JEWEL_OF_OPEN,     // 16 — open blue doors
+    RELIC_MERMAN_STATUE,     // 17 — underwater passage
+    RELIC_BAT_CARD,          // 18 — bat familiar
+    RELIC_GHOST_CARD,        // 19 — ghost familiar
+    RELIC_FAERIE_CARD,       // 20 — faerie familiar
+    RELIC_DEMON_CARD,        // 21 — demon familiar
+    RELIC_SWORD_CARD,        // 22 — sword familiar
+    RELIC_JP_0,              // 23 — JP only
+    RELIC_JP_1,              // 24 — JP only
+    RELIC_HEART_OF_VLAD,     // 25
+    RELIC_TOOTH_OF_VLAD,     // 26
+    RELIC_RIB_OF_VLAD,       // 27
+    RELIC_RING_OF_VLAD,      // 28
+    RELIC_EYE_OF_VLAD,       // 29
+    NUM_RELICS,
+} RelicIds;
+```
+
+Relic state is tracked in `PlayerStatus.relics[]` using the flag constants `RELIC_FLAG_DISABLE` (`0`), `RELIC_FLAG_FOUND` (`1`), and `RELIC_FLAG_ACTIVE` (`2`).
+
+## `SpellIds` enum
+
+```c
+typedef enum {
+    SPELL_DARK_METAMORPHOSIS, // 0
+    SPELL_SUMMON_SPIRIT,      // 1
+    SPELL_HELLFIRE,           // 2
+    SPELL_TETRA_SPIRIT,       // 3
+    SPELL_WOLF_CHARGE,        // 4
+    SPELL_SOUL_STEAL,         // 5
+    SPELL_WING_SMASH,         // 6
+    SPELL_SWORD_BROTHERS,     // 7
+    NUM_SPELLS,               // 8
+} SpellIds;
+```
+
+Spell knowledge is tracked in `PlayerStatus.spells[]` indexed by `SpellIds`. The `SPELL_FLAG_KNOWN` bit (`0x80`) marks a spell as learned.
+
+## Save system structs
+
+### `SaveInfo`
+
+The header block written at the start of each memory card save slot. Contains summary data shown on the save/load screen.
+
+```c
+typedef struct {
+    /* 0x00 */ char name[12];      // player name
+    /* 0x0C */ s32  level;
+    /* 0x10 */ s32  gold;
+    /* 0x14 */ s32  playHours;
+    /* 0x18 */ s32  playMinutes;
+    /* 0x1C */ s32  playSeconds;
+    /* 0x20 */ s32  cardIcon;
+    /* 0x24 */ u32  endGameFlags;  // completion flags
+    /* 0x28 */ s16  stage;         // current stage ID
+    /* 0x2A */ u16  nRoomsExplored;
+    /* 0x2C */ u16  roomX;
+    /* 0x2E */ u16  roomY;
+    /* 0x30 */ s32  character;     // 0=Alucard, 1=Richter, 2=Maria
+    /* 0x34 */ s32  saveSize;
+} SaveInfo; /* size=0x38 */
+```
+
+### `SaveData`
+
+The complete memory card block. Written as a single 0x11CC-byte payload.
+
+```c
+typedef struct {
+    /* 0x000 */ MemcardHeader header;      // PSX memory card icon and title
+    /* 0x200 */ SaveInfo      info;        // summary for save screen
+    /* 0x238 */ PlayerStatus  status;      // full player state
+    /* 0x56C */ MenuNavigation menuNavigation; // UI cursor positions
+    /* 0x5B8 */ GameSettings  settings;    // button config, colours, sound
+    /* 0x6C8 */ u8 castleFlags[0x300];     // per-room exploration bits
+    /* 0x6C8 */ u8 castleMap[0x800];       // minimap pixel data
+    /* 0x11C8 */ s32 rng;                  // saved RNG state
+} SaveData; /* size=0x11CC */
+```
+
+<CardGroup cols={2}>
+  <Card title="castleFlags" icon="flag">
+    Bit array recording which rooms have been visited and which events have fired. Indexed by a castle-flag ID computed from the stage and room coordinates.
+  </Card>
+  <Card title="castleMap" icon="map">
+    Raw pixel data for the minimap display. Updated by `paintMapTileOnCastleBlueprint` as the player explores new rooms.
+  </Card>
+</CardGroup>

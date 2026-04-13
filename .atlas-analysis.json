@@ -1,0 +1,83 @@
+{
+  "projectType": "general",
+  "projectName": "SOTN Decomp",
+  "projectDescription": "A matching decompilation of Castlevania: Symphony of the Night for PS1, PSP, and Sega Saturn that recreates the original C source code byte-for-byte from game binaries.",
+  "theme": "aspen",
+  "primaryColor": "#5bc8e3",
+  "lightColor": "#437c8b",
+  "darkColor": "#252829",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "contributing"
+            ]
+          },
+          {
+            "group": "Building",
+            "pages": [
+              "building/setup",
+              "building/extracting-assets",
+              "building/compiling",
+              "building/versions"
+            ]
+          },
+          {
+            "group": "Decompiling",
+            "pages": [
+              "decompiling/overview",
+              "decompiling/workflow",
+              "decompiling/matching",
+              "decompiling/naming-conventions"
+            ]
+          },
+          {
+            "group": "Code Reference",
+            "pages": [
+              "reference/entity-system",
+              "reference/stage-overlay",
+              "reference/game-engine",
+              "reference/style-guide"
+            ]
+          },
+          {
+            "group": "Tools",
+            "pages": [
+              "tools/overview",
+              "tools/splat",
+              "tools/mips2c",
+              "tools/asm-differ"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Byte-for-byte matching decompilation of the original PSX binaries",
+    "Support for multiple game versions: US (SLUS-00067), HD (unreleased JP), PSP EU, and Sega Saturn",
+    "Entity state machine system with PfnEntityUpdate callbacks",
+    "Stage overlay architecture separating game engine from stage-specific logic",
+    "Comprehensive toolchain: splat (disassembly), mips2c (C generation), asm-differ (verification)",
+    "Progress tracking for each binary overlay via frogress/progress.deco.mp",
+    "Supports 50+ stage/boss/servant overlays each with independent decompilation progress",
+    "Multi-language support with SOTN-encoded string handling"
+  ],
+  "publicApiSurface": [
+    "Entity struct — core game object with position, velocity, hitbox, animation, and state fields",
+    "Overlay struct — stage interface: Update, HitDetection, UpdateRoomPosition, InitRoomEntities",
+    "PfnEntityUpdate — function pointer typedef for entity state machine callbacks",
+    "EntityFoo() — naming convention for entity state machine handler functions",
+    "Makefile targets: all, extract, build, clean (per VERSION=us|hd|pspeu|saturn)",
+    "sotn.sh — helper script for common developer workflows",
+    "tools/diff.py (asm-differ) — compare decompiled output to original binary",
+    "tools/m2c.py (mips2c) — decompile MIPS assembly to C code",
+    "tools/splat — split and disassemble game binary into overlay segments"
+  ]
+}
